@@ -9,6 +9,8 @@ core/egress.ts               smart / tunnel / browser in the order you pick, the
 core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONNECT + TLS)
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
+core/openapi.ts              OpenAPI 3.x / Swagger 2.0 read, searched and checked: mcp-openapi, mcp-printify
+core/vendor/js-yaml.mjs      YAML for specs written in it (nodeca/js-yaml 4.1.0, unmodified)
 test/                        vitest, run against mocks rather than anyone's live service
 workers/mcp-toolkit/         aggregator: its own tools + every worker bound under `services`
 workers/mcp-wp/              WordPress REST API -> MCP, read and write
@@ -26,6 +28,7 @@ workers/mcp-qon/             Senate questions on notice and estimates questions,
 workers/mcp-ethicaljobs/     jobs on ethicaljobs.com.au: search with the site's filters, read one job
 workers/mcp-helios/          Helios Voting: read, verify and run elections. Its own door, not in the toolkit
 workers/mcp-printify/        Printify: search its API, call it, upload artwork. Its own door too
+workers/mcp-openapi/         any OpenAPI-described API -> one tool per operation. OpenAI Ads built in
 workers/mcp-nc/              Nextcloud calendars over CalDAV, read and write. Its own door too
 workers/dav-todoist/         not MCP: Todoist's scheduled tasks as an editable CalDAV calendar
 workers/mcp-mail/            a private inbox: mail forwarded to one address, kept in D1. Own door
@@ -39,6 +42,7 @@ scripts/build-cf-tunnel-relay-app.sh
 scripts/mock-proxy.mjs       fake Apify Proxy, for the proxy tests, re-signing HTTPS as Apify does
 scripts/mock-helios.mjs      fake Helios, for the election lifecycle tests
 scripts/mock-printify.mjs    fake Printify: catalogue, uploads, products, orders, rate limits
+scripts/mock-openapi.mjs     serves OpenAI's Ads spec and a Swagger 2.0 petstore, and echoes calls
 scripts/mock-nextcloud.mjs   fake Nextcloud: CalDAV discovery, calendars, events, recurrence
 scripts/mock-todoist.mjs     fake Todoist: API v1 reads, Sync writes, recurring dates, paging
 scripts/seal-nextcloud.mjs   encrypts a Nextcloud login for mcp-nc; prints the seal and its key
@@ -92,6 +96,8 @@ Rules the core enforces so nothing needs a mapping table:
 | `mcp-toolkit…/?wp=apil.au,crikey.com.au`            | one set per site, named `wp_<site slug>_<tool>`     |
 | `mcp-wp…/?wp=apil.au&title=APIL`                    | the wp worker alone (`?site=` still works as alias) |
 | `mcp-wp…/https://apil.au?title=APIL`                | the same, with the site in the path                 |
+| `mcp-openapi…/openai-ads`                           | OpenAI's Ads API, a tool per operation              |
+| `mcp-openapi…/https://example.com/openapi.yaml`     | any API, from its OpenAPI document                  |
 
 Tools named `create_*`, `update_*` and `delete_*` change the live site. See **Editing a site**.
 
@@ -307,7 +313,13 @@ Only `mcp-toolkit` has a `workers.dev` URL. Every other worker sets `"workers_de
 reachable only through the toolkit's service binding, so Cloudflare Access needs to sit on the
 toolkit alone — core resolves the signed-in email there and forwards it over RPC.
 
-`mcp-helios` is the one exception, on purpose: it is **not** bound into the toolkit and keeps
+`mcp-openapi` keeps its own URL, as `mcp-wp` does (neither sets `"workers_dev": false`), so an
+API's connector can point at it directly. It can also be bound into the toolkit, once it exists on
+Cloudflare: a binding to a worker that has never been deployed fails the toolkit's upload. Put it
+behind its own Access policy; a connector that carries its key in `X-Auth-Token` works without
+Access, but `OPENAPI_KEYS` needs the signed-in email.
+
+`mcp-helios` is the other exception, on purpose: it is **not** bound into the toolkit and keeps
 its own URL. Its admin tools act with a Helios session cookie, which is the administrator
 themselves on Helios, so its tools should not appear on the connector everyone else uses. It gets
 its own Access policy (the same steps as under **Auth**), listing the people running the
@@ -544,6 +556,68 @@ To set it up:
 
 Opening that URL in a browser shows whether the API description loaded, whether the token is
 set, whether Printify accepts it, and whether destructive calls are on.
+
+## Any API with an OpenAPI description
+
+`mcp-openapi` reads an OpenAPI document (3.0 or 3.1, or Swagger 2.0; JSON or YAML) and offers
+every operation in it as a tool. The translation is direct: the tool is named after the
+operation (`ListCampaignsMethod` -> `openapi_list_campaigns`), its path, query and header
+parameters are its arguments, and the request body is its `body` argument, with every `$ref`
+written out so a client needs nothing but the tool list. Arguments are checked against the spec
+before anything is sent.
+
+| Connector URL                                       | You get                                      |
+| --------------------------------------------------- | -------------------------------------------- |
+| `mcp-openapi…/openai-ads` or `?api=openai-ads`      | a named API (built in, or `OPENAPI_PRESETS`) |
+| `mcp-openapi…/https://x.org/openapi.json`           | any spec, by URL (or `?spec=<url>`)          |
+| `mcp-openapi…/?api=openai-ads&spec=https://x.org/…` | several: one set each, `openapi_<name>_…`    |
+| `mcp-openapi…/`                                     | `inspect`, `search`, `call`, given a spec    |
+| `…&mode=search`                                     | `search` + `call` instead of a tool each     |
+| `…&server=https://…`                                | calls go there instead of the spec's server  |
+| `…&arrays=brackets` (`repeat`, `comma`)             | how array query parameters are written       |
+
+A spec of more than 150 operations gets `search` and `call` by default rather than flooding the
+client; `&mode=tools` overrides that. Specs are cached for ten minutes per isolate.
+
+What may be sent: tools for `GET` run freely; every other tool changes data on the API's server
+and refuses to run without `user_confirmed: true`, and its result restates what was sent. A
+redirect is reported, never followed, so a key cannot be carried to another host, and the key
+is scrubbed from anything an API echoes back. A file field in a multipart body takes a URL (or a
+`data:` URI), which the worker fetches and uploads.
+
+**The key.** Either of two ways, as with WordPress:
+
+- **`X-Auth-Token` on the connector**, holding the API key. The spec's security schemes decide
+  how it travels: `Authorization: Bearer`, Basic (give `user:password`), or an API key in a
+  header, the query or a cookie. A value starting `Bearer ` or `Basic ` is sent as written. It is
+  used only on a connector naming exactly one API and no WordPress site (`mcp-wp` reads the same
+  header, and likewise ignores it on a connector that names an API), and never in generic mode,
+  where each call names its own spec.
+- **`OPENAPI_KEYS`**, for a named API: `{ "you@example.com": { "openai-ads": "OPENAI_ADS_KEY" } }`
+  with the key in a secret `OPENAI_ADS_KEY`. Keyed by Cloudflare Access email, with no shared
+  fallback. A stored key goes only to the server the preset pins, so a stored key is never used
+  with `?server=` or with a spec given by URL.
+
+**Named APIs** are built in (`src/apis.ts`) or added in the plain variable `OPENAPI_PRESETS`:
+`{ "petstore": { "spec": "https://…/openapi.json", "server": "https://…", "arrays": "repeat" } }`.
+A preset's `server` pins where calls go, whatever the spec says.
+
+### OpenAI Ads
+
+`openai-ads` is built in: OpenAI's own spec (`https://developers.openai.com/ads/openapi.json`),
+calls pinned to `https://api.ads.openai.com/v1`, and arrays written `include[]=…`, which the API
+reads although its spec does not say so. Objects in a string-list query parameter (`filters`,
+`sort`, `time_ranges` on the insights endpoints) are JSON-encoded, as the API expects.
+
+1. In Ads Manager, **Settings** -> create an Advertiser API key. Each key belongs to one ad
+   account.
+2. Add a connector in Claude with the URL `https://mcp-openapi.<subdomain>.workers.dev/openai-ads`
+   and the key in `X-Auth-Token`.
+3. Opening the URL in a browser shows whether the spec loaded, the server, and whether a key was
+   found and from where. `openapi_get_ad_account` confirms the key works.
+
+Every create, update, activate, pause and archive is a `POST` and needs `user_confirmed`. Money is
+in micros (1,000,000 is one unit of the account's currency).
 
 ## Nextcloud calendars
 
