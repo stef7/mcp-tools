@@ -96,7 +96,8 @@ Rules the core enforces so nothing needs a mapping table:
 | `mcp-toolkit…/?wp=apil.au,crikey.com.au`            | one set per site, named `wp_<site slug>_<tool>`     |
 | `mcp-wp…/?wp=apil.au&title=APIL`                    | the wp worker alone (`?site=` still works as alias) |
 | `mcp-wp…/https://apil.au?title=APIL`                | the same, with the site in the path                 |
-| `mcp-openapi…/openai-ads`                           | OpenAI's Ads API, a tool per operation              |
+| `mcp-toolkit…/?api=openai-ads&tools=openapi`        | OpenAI's Ads API, a tool per operation              |
+| `mcp-openapi…/openai-ads`                           | the same, from the openapi worker alone             |
 | `mcp-openapi…/https://example.com/openapi.yaml`     | any API, from its OpenAPI document                  |
 
 Tools named `create_*`, `update_*` and `delete_*` change the live site. See **Editing a site**.
@@ -314,8 +315,7 @@ reachable only through the toolkit's service binding, so Cloudflare Access needs
 toolkit alone — core resolves the signed-in email there and forwards it over RPC.
 
 `mcp-openapi` keeps its own URL, as `mcp-wp` does (neither sets `"workers_dev": false`), so an
-API's connector can point at it directly. It can also be bound into the toolkit, once it exists on
-Cloudflare: a binding to a worker that has never been deployed fails the toolkit's upload. Put it
+API's connector can point at it directly, and it is bound into the toolkit as well. Put it
 behind its own Access policy; a connector that carries its key in `X-Auth-Token` works without
 Access, but `OPENAPI_KEYS` needs the signed-in email.
 
@@ -612,7 +612,7 @@ reads although its spec does not say so. Objects in a string-list query paramete
 1. In Ads Manager, **Settings** -> create an Advertiser API key. Each key belongs to one ad
    account.
 2. Add a connector in Claude with the URL `https://mcp-openapi.<subdomain>.workers.dev/openai-ads`
-   and the key in `X-Auth-Token`.
+   (or the toolkit's, `…/?api=openai-ads&tools=openapi`) and the key in `X-Auth-Token`.
 3. Opening the URL in a browser shows whether the spec loaded, the server, and whether a key was
    found and from where. `openapi_get_ad_account` confirms the key works.
 

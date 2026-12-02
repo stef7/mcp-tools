@@ -55,6 +55,7 @@ describe("a bound worker it cannot reach", () => {
       "fetch",
       "ghost",
       "happyhousesitters",
+      "openapi",
       "qon",
       "righttoknow",
       "un_docs",
