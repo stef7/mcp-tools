@@ -29,6 +29,7 @@ const MOCKS = [
     ready: "/__mock/requests",
   },
   { name: "todoist", script: "scripts/mock-todoist.mjs", port: 8793, ready: "/__mock/requests" },
+  { name: "openapi", script: "scripts/mock-openapi.mjs", port: 8792, ready: "/__mock/requests" },
 ] as const;
 
 /** The one login the fake Nextcloud accepts: what a connector would send in X-Auth-Token. */
@@ -36,6 +37,9 @@ const NC_LOGIN = "stef:app-pass-12345";
 
 /** The one token the fake Todoist accepts. vitest.config.mts points TODOIST_API_BASE at it. */
 const TODOIST_TOKEN = "todoist-test-token";
+
+/** The one key the fake API behind mcp-openapi's tests accepts. */
+const OPENAPI_TOKEN = "openapi-test-token-5c1d";
 
 /** The one token the fake Printify accepts, handed to the tests as the worker's secret. */
 const PRINTIFY_TOKEN = "printify-test-token-9f3b";
@@ -79,6 +83,7 @@ export default async function setup(project: TestProject) {
     printify: [PRINTIFY_TOKEN],
     nextcloud: [NC_LOGIN],
     todoist: [TODOIST_TOKEN],
+    openapi: [OPENAPI_TOKEN],
   } as Record<string, string[]>;
   const children = MOCKS.map((m) =>
     spawn("node", [m.script, String(m.port), ...(args[m.name] ?? [])], { stdio: "ignore" }),
@@ -103,6 +108,8 @@ export default async function setup(project: TestProject) {
   project.provide("ncLogin", NC_LOGIN);
   project.provide("todoistBase", `http://localhost:${MOCKS[6].port}`);
   project.provide("todoistToken", TODOIST_TOKEN);
+  project.provide("openapiBase", `http://localhost:${MOCKS[7].port}`);
+  project.provide("openapiToken", OPENAPI_TOKEN);
   // The sandbox has no file system, so certificates come in as text.
   const fixtures = new URL("./fixtures/", import.meta.url);
   const read = (name: string) => readFileSync(new URL(name, fixtures), "utf8");
@@ -130,6 +137,8 @@ declare module "vitest" {
     ncLogin: string;
     todoistBase: string;
     todoistToken: string;
+    openapiBase: string;
+    openapiToken: string;
     mockCa: string;
     apifyLeaves: string[];
   }

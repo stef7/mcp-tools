@@ -274,6 +274,12 @@ describe("the X-Auth-Token header", () => {
     expect(specs.map((t) => t.name)).toContain("wp_create_posts");
   });
 
+  it("stands aside on a connector that also names an API, since mcp-openapi reads it too", async () => {
+    const both = `${site()}&api=openai-ads`;
+    const out = await call("wp_login_status", {}, both, ME, { "x-auth-token": "u:pass" });
+    expect(out).toContain("X-Auth-Token: sent but ignored");
+  });
+
   it("keeps a password containing colons, equals signs and the like", async () => {
     const out = await call("wp_login_status", {}, site(), ME, { "x-auth-token": "u:a:b=c;d" });
     expect(out).toContain("X-Auth-Token: used — user u");
