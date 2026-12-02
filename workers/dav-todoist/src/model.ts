@@ -13,7 +13,6 @@
  * occurrence, since that is the one date Todoist holds; its rule rides along as
  * X-TODOIST-RECURRENCE and moving the event moves that occurrence without touching the rule.
  *
- * Shared by the CalDAV side and the MCP tools, so both make exactly the same change to a task.
  */
 import { DAY, isoDate, isoIn, parseWhen, validZone, wallToInstant } from "./time";
 import { icalDate, icalDateTime, parseDuration, parseIcal } from "./time";
@@ -84,7 +83,7 @@ export const toIcs = (task: Task, span: Span, names: Names) => {
     name: "VCALENDAR",
     props: [
       { name: "VERSION", params: "", value: "2.0" },
-      { name: "PRODID", params: "", value: "-//mcp-todoist//Todoist as CalDAV//EN" },
+      { name: "PRODID", params: "", value: "-//dav-todoist//Todoist as CalDAV//EN" },
       { name: "CALSCALE", params: "", value: "GREGORIAN" },
     ],
     comps: [e],
@@ -253,9 +252,3 @@ export const addCommand = (
   }
   return { type: "item_add", temp_id: crypto.randomUUID(), args };
 };
-
-/** A span as people read it, in `tz`. */
-export const showSpan = (span: Span, tz: string) =>
-  span.allDay
-    ? { all_day: true, start: isoDate(span.start), end: isoDate(span.end - DAY) }
-    : { all_day: false, start: isoIn(span.start, tz), end: isoIn(span.end, tz) };

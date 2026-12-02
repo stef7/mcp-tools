@@ -10,7 +10,7 @@
  */
 import { version } from "../package.json";
 
-export const UA = `mcp-todoist/${version} (Todoist as a CalDAV calendar and MCP, on Cloudflare Workers)`;
+export const UA = `dav-todoist/${version} (Todoist as a CalDAV calendar, on Cloudflare Workers)`;
 const API = "https://api.todoist.com";
 const TIMEOUT_MS = 30_000;
 

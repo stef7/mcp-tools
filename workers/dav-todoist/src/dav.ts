@@ -109,13 +109,12 @@ const tokenOf = (request: Request) => {
   return token || null;
 };
 
-const allowed = (env: Env, email: string) => {
-  const list = (env.DAV_ALLOWED_EMAILS ?? "")
+/** Whose tokens are accepted. Nobody's until DAV_ALLOWED_EMAILS is set. */
+const allowed = (env: Env, email: string) =>
+  (env.DAV_ALLOWED_EMAILS ?? "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return !list.length || list.includes(email.toLowerCase());
-};
+    .includes(email.toLowerCase());
 
 // ─── Events ────────────────────────────────────────────────────────────────────────────────────
 
@@ -276,7 +275,12 @@ export const handleDav = async (request: Request, env: Env): Promise<Response> =
     return respond(502, e instanceof Error ? e.message : String(e));
   }
   if (!allowed(env, cal.user.email))
-    return respond(403, "This Todoist account is not on this server's list (DAV_ALLOWED_EMAILS).");
+    return respond(
+      403,
+      env.DAV_ALLOWED_EMAILS
+        ? "This Todoist account is not on this server's list (DAV_ALLOWED_EMAILS)."
+        : "This server accepts nobody yet: set DAV_ALLOWED_EMAILS on the worker.",
+    );
   try {
     return await route(request, env, cal, at, url);
   } catch (e) {
