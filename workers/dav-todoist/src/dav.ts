@@ -16,7 +16,8 @@
  * CTag is a hash of its events' ETags.
  *
  * Renaming or recolouring a calendar renames or recolours its project (PROPPATCH; a colour is
- * snapped to the nearest of Todoist's own). The Inbox keeps its name, as Todoist insists.
+ * snapped to the nearest of Todoist's own, and with DAV_MAP bound the exact one is kept and shown
+ * for as long as the project keeps that Todoist colour). The Inbox keeps its name, as Todoist insists.
  *
  * Writes are kept small and safe: If-Match is honoured, so an edit made in Todoist since the app
  * last synced is a 412 rather than an overwrite; deleting an event does what DAV_DELETE says
@@ -25,7 +26,7 @@
  */
 import { defaultHow, open, type Cal, type Names } from "./calendar";
 import { etagOf, fromIcs, toIcs, Unfit, type Span } from "./model";
-import { colourOf, COLOURS, TodoistError, type Project, type Task } from "./todoist";
+import { COLOURS, TodoistError, type Project, type Task } from "./todoist";
 import { escapeXml, kid, kids, parseXml, type El } from "./xml";
 
 const D = "DAV:";
@@ -181,7 +182,7 @@ const homeProps = (): Props =>
     ...common(),
   ]);
 
-const calendarProps = async (project: Project, objs: Obj[]): Promise<Props> => {
+const calendarProps = async (cal: Cal, project: Project, objs: Obj[]): Promise<Props> => {
   const ctag = await ctagOf(objs);
   return new Map([
     [k(D, "resourcetype"), "<d:collection/><c:calendar/>"],
@@ -193,7 +194,7 @@ const calendarProps = async (project: Project, objs: Obj[]): Promise<Props> => {
       k(C, "calendar-description"),
       escapeXml(`Scheduled tasks in the Todoist project ${project.name}`),
     ],
-    [k(A, "calendar-color"), colourOf(project.color)],
+    [k(A, "calendar-color"), await cal.colourOf(project)],
     [k(A, "calendar-order"), String(project.inbox_project ? 0 : (project.child_order ?? 0) + 1)],
     [k(D, "current-user-privilege-set"), PRIVILEGES],
     [
@@ -331,7 +332,7 @@ const route = async (request: Request, env: Env, cal: Cal, at: Where, url: URL) 
       if (deep && at.kind === "home") {
         const projects = await cal.projects();
         const all = await Promise.all(
-          projects.map(async (p) => calendarProps(p, await objects(cal, p.id))),
+          projects.map(async (p) => calendarProps(cal, p, await objects(cal, p.id))),
         );
         projects.forEach((p, i) => out.push(entry(calendarHref(p.id), all[i]!, wanted)));
       }
@@ -363,7 +364,7 @@ const calendar = async (
       { "Content-Type": "text/plain; charset=utf-8" },
     );
   if (method === "PROPFIND") {
-    const out = [entry(calendarHref(projectId), await calendarProps(project, objs), wanted)];
+    const out = [entry(calendarHref(projectId), await calendarProps(cal, project, objs), wanted)];
     if (deep)
       for (const o of objs)
         out.push(entry(objectHref(projectId, o.names.file), objectProps(o), wanted));
@@ -418,8 +419,8 @@ const icalUtc = (v: string | undefined, fallback: number) => {
 
 /**
  * A calendar app renaming or recolouring a calendar: the project's name or colour changes in
- * Todoist. A colour is snapped to the nearest of Todoist's own, since it holds no others, and
- * the calendar shows that one from the next sync. Anything else (order, description, time zone,
+ * Todoist. A colour is snapped to the nearest of Todoist's own, since it holds no others; the
+ * exact one is kept in KV (when bound), so the calendar keeps showing what was picked. Anything else (order, description, time zone,
  * removing a property) is refused, and as WebDAV asks, one refusal means nothing is changed.
  */
 const proppatch = async (cal: Cal, at: Where, body: El | null, url: URL) => {
@@ -431,12 +432,14 @@ const proppatch = async (cal: Cal, at: Where, body: El | null, url: URL) => {
   if (at.kind === "calendar" && !project) return respond(404, "No such Todoist project.");
 
   const change: { name?: string; color?: string } = {};
+  let exact: string | undefined;
   const refused = new Set<El>(removes);
   for (const p of sets) {
     const value = p.text.trim();
-    if (project && p.ns === A && p.name === "calendar-color" && nearestColour(value))
+    if (project && p.ns === A && p.name === "calendar-color" && nearestColour(value)) {
       change.color = nearestColour(value)!;
-    else if (project && p.ns === D && p.name === "displayname" && value && !project.inbox_project)
+      exact = value.startsWith("#") ? value : `#${value}`;
+    } else if (project && p.ns === D && p.name === "displayname" && value && !project.inbox_project)
       change.name = value;
     else refused.add(p);
   }
@@ -458,6 +461,7 @@ const proppatch = async (cal: Cal, at: Where, body: El | null, url: URL) => {
     );
   if (project && (change.name || change.color))
     await cal.api.sync([{ type: "project_update", args: { id: project.id, ...change } }]);
+  if (project && exact && change.color) await cal.recolour(project, exact, change.color);
   return out(stat(all, "200 OK"));
 };
 

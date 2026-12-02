@@ -12,8 +12,9 @@
  *   - item_close on a recurring task moves it to its next occurrence instead of completing it
  *
  * GET /__mock/requests lists every API request; POST /__mock/reset clears everything back to an
- * Inbox and a Work project; POST /__mock/task plants a task as given (JSON body); GET
- * /__mock/task/<id> shows one as stored, completed and deleted ones included.
+ * Inbox and a Work project; POST /__mock/task plants a task as given (JSON body); POST
+ * /__mock/project/<id> changes a project as Todoist's own apps would; GET /__mock/task/<id> shows
+ * one as stored, completed and deleted ones included.
  *
  * Usage: node scripts/mock-todoist.mjs [port] [token]
  */
@@ -188,6 +189,13 @@ createServer(async (req, res) => {
     if (url.pathname === "/__mock/reset") return (reset(), send(res, 200, {}));
     if (url.pathname === "/__mock/task" && req.method === "POST")
       return send(res, 200, plant(JSON.parse(body)));
+    const pm = /^\/__mock\/project\/(.+)$/.exec(url.pathname);
+    if (pm && req.method === "POST") {
+      const project = projects.find((p) => p.id === pm[1]);
+      if (!project) return send(res, 404, {});
+      Object.assign(project, JSON.parse(body));
+      return send(res, 200, project);
+    }
     const m = /^\/__mock\/task\/(.+)$/.exec(url.pathname);
     if (m) return tasks.has(m[1]) ? send(res, 200, tasks.get(m[1])) : send(res, 404, {});
     return send(res, 404, {});
