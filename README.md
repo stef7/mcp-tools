@@ -26,6 +26,7 @@ workers/mcp-qon/             Senate questions on notice and estimates questions,
 workers/mcp-helios/          Helios Voting: read, verify and run elections. Its own door, not in the toolkit
 workers/mcp-printify/        Printify: search its API, call it, upload artwork. Its own door too
 workers/mcp-nc/              Nextcloud calendars over CalDAV, read and write. Its own door too
+workers/dav-todoist/         not MCP: Todoist's scheduled tasks as an editable CalDAV calendar
 workers/mcp-mail/            a private inbox: mail forwarded to one address, kept in D1. Own door
 scripts/mock-wp.mjs          fake WordPress for local testing
 scripts/mock-ghost.mjs       fake Ghost, including the magic-link sign-in
@@ -38,6 +39,7 @@ scripts/mock-proxy.mjs       fake Apify Proxy, for the proxy tests, re-signing H
 scripts/mock-helios.mjs      fake Helios, for the election lifecycle tests
 scripts/mock-printify.mjs    fake Printify: catalogue, uploads, products, orders, rate limits
 scripts/mock-nextcloud.mjs   fake Nextcloud: CalDAV discovery, calendars, events, recurrence
+scripts/mock-todoist.mjs     fake Todoist: API v1 reads, Sync writes, recurring dates, paging
 scripts/seal-nextcloud.mjs   encrypts a Nextcloud login for mcp-nc; prints the seal and its key
 scripts/vendor-printify-spec.mjs
                              trims Printify's OpenAPI document into workers/mcp-printify/src/spec.json
@@ -701,6 +703,84 @@ The tests run against `scripts/mock-nextcloud.mjs`. To run them against a real C
 instead, serve one under `/remote.php/dav/` that accepts the login in `test/global-setup.ts`
 (sabre/dav, the engine inside Nextcloud, does with a dozen lines of PHP) and set
 `NC_TEST_BASE=http://127.0.0.1:<port>`; the handful that need the mock's request log are skipped.
+
+## Todoist as a calendar
+
+Todoist's own calendar feed is read-only: an iCal URL that apps poll. `dav-todoist` puts a
+CalDAV server in front of Todoist instead, so a calendar app can add Todoist as an ordinary
+calendar account and **edit** it. Drag an event and the task's date moves; rename it and the
+task is renamed; make an event and a task appears. Nothing is copied or kept in step: every
+answer comes from Todoist as it stands.
+
+It is not an MCP server, and is not bound into the toolkit: Claude already has Todoist's own
+connector for tasks. It lives here for the deploy pipeline and for the date and iCalendar code
+it shares with `mcp-nc`; the `dav-` prefix says it serves calendar apps, not Claude.
+
+| Calendar                       | Todoist                                                            |
+| ------------------------------ | ------------------------------------------------------------------ |
+| one calendar                   | one project (archived ones left out), in the project's colour      |
+| an event                       | a task with a due date. Undated and completed tasks do not appear  |
+| title, description, categories | content, description, labels                                       |
+| all-day event                  | a date; a duration in days makes it run longer                     |
+| timed event                    | a time; the event's length is the task's duration (30 min if none) |
+| moving to another calendar     | moving the task to another project                                 |
+| deleting an event              | `DAV_DELETE`: clear the date (default), `complete`, or `delete`    |
+
+A **repeating task** appears once, at its current occurrence: Todoist holds one date per task, so
+there is no series for a calendar to expand. Its rule rides along as `X-TODOIST-RECURRENCE`.
+Moving the event moves that occurrence and keeps the rule (the write sends the rule back with
+the new date, which is how Todoist's API says to do it). Deleting it completes that occurrence,
+which moves the task on to its next one, rather than clearing the date and losing the rule. An
+event made in a calendar app with its own repeat rule is refused (`403`, `valid-calendar-data`)
+rather than saved without it: make repeating tasks in Todoist, where the rule is understood.
+
+Times are written as Todoist writes them: a task that is fixed to a time zone stays fixed, and
+anything else (including every new one) is a floating time in the zone set in Todoist. A change
+made in Todoist since the app last synced is a `412`, not an overwrite, because every event's
+ETag is a hash of the event as it would be written. Writes go through Todoist's Sync endpoint,
+because only there does a due date travel as a whole object (`{date, string, is_recurring}`).
+
+**What it is not.** Only events: a calendar app's task lists (VTODO, as Apple Reminders uses) see
+nothing here. Reminders, priorities, sections and alarms are not mapped, and a calendar's name and
+colour belong to Todoist (`PROPPATCH` is refused; rename the project there). Nextcloud's own
+Calendar app cannot add an editable external CalDAV account, only read-only subscriptions, so
+this is for Apple Calendar (macOS, iOS), Thunderbird, DAVx5 (Android), GNOME Calendar, Evolution
+and the like.
+
+### Who may sign in
+
+A calendar app cannot get through Cloudflare Access's browser sign-in, so this worker has no
+Access in front of it and keeps its `workers.dev` URL. Basic auth is the gate: any user name, and
+a Todoist API token as the password, checked against Todoist on every request and stored nowhere.
+
+**`DAV_ALLOWED_EMAILS` is required**: a plain variable on the worker, comma-separated, naming
+the Todoist accounts whose tokens it accepts. Until it is set every sign-in is refused, so a
+public URL cannot serve as a pass-through for anyone else's token.
+
+### Setting it up
+
+1. **Merge.** The workflow deploys the worker as `dav-todoist`.
+2. **Set `DAV_ALLOWED_EMAILS`** on `dav-todoist` in the dashboard (Settings -> Variables and
+   Secrets) to the email you sign in to Todoist with. Optionally `DAV_DELETE`.
+3. **Add it to a calendar app**:
+
+   | Setting   | Value                                                                 |
+   | --------- | --------------------------------------------------------------------- |
+   | Server    | `https://dav-todoist…workers.dev/dav/` (or just the host)             |
+   | User name | anything                                                              |
+   | Password  | a Todoist API token: Todoist -> Settings -> Integrations -> Developer |
+
+   On iOS: Settings -> Calendar -> Accounts -> Add Account -> Other -> Add CalDAV Account. In
+   Thunderbird: New Calendar -> On the Network, with the `/dav/` address.
+
+**Events made in an app** come back under the task's id after the next sync unless the worker has
+a KV namespace bound as `DAV_MAP`, in which case they keep the file name and UID the app gave
+them. Without it nothing breaks: the app sees its event replaced by the same event under a new
+name. To add it: `npx wrangler kv namespace create dav-todoist`, then add
+`"kv_namespaces": [{ "binding": "DAV_MAP", "id": "<the id>" }]` to
+`workers/dav-todoist/wrangler.json`.
+
+The tests run against `scripts/mock-todoist.mjs`.
 
 ## A private mail inbox
 
