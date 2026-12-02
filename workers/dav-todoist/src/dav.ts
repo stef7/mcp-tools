@@ -15,6 +15,9 @@
  * of the event as it would be written, so it changes exactly when the event does. A calendar's
  * CTag is a hash of its events' ETags.
  *
+ * Renaming or recolouring a calendar renames or recolours its project (PROPPATCH; a colour is
+ * snapped to the nearest of Todoist's own). The Inbox keeps its name, as Todoist insists.
+ *
  * Writes are kept small and safe: If-Match is honoured, so an edit made in Todoist since the app
  * last synced is a 412 rather than an overwrite; deleting an event does what DAV_DELETE says
  * (by default it clears the task's date and leaves the task in Todoist); and an event that
@@ -22,8 +25,8 @@
  */
 import { defaultHow, open, type Cal, type Names } from "./calendar";
 import { etagOf, fromIcs, toIcs, Unfit, type Span } from "./model";
-import { colourOf, TodoistError, type Project, type Task } from "./todoist";
-import { escapeXml, find, kid, kids, parseXml, type El } from "./xml";
+import { colourOf, COLOURS, TodoistError, type Project, type Task } from "./todoist";
+import { escapeXml, kid, kids, parseXml, type El } from "./xml";
 
 const D = "DAV:";
 const C = "urn:ietf:params:xml:ns:caldav";
@@ -301,15 +304,7 @@ const route = async (request: Request, env: Env, cal: Cal, at: Where, url: URL) 
   const depth = request.headers.get("Depth") ?? (method === "PROPFIND" ? "infinity" : "0");
   const deep = depth !== "0";
 
-  if (method === "PROPPATCH") {
-    // Names and colours belong to Todoist; say no to each property rather than pretend.
-    const props = find(body ?? undefined, D, "prop").flatMap((p) => p.children);
-    return multistatus([
-      `<d:response>${href(url.pathname)}<d:propstat><d:prop>${props
-        .map((p) => tag(p.ns, p.name))
-        .join("")}</d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat></d:response>`,
-    ]);
-  }
+  if (method === "PROPPATCH") return proppatch(cal, at, body, url);
   if (method === "MKCALENDAR" || method === "MKCOL")
     return failed(403, D, "resource-must-be-null", "Make a project in Todoist instead.");
 
@@ -419,6 +414,75 @@ const calendar = async (
 const icalUtc = (v: string | undefined, fallback: number) => {
   const x = v && /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/i.exec(v.trim());
   return x ? Date.UTC(+x[1]!, +x[2]! - 1, +x[3]!, +x[4]!, +x[5]!, +x[6]!) : fallback;
+};
+
+/**
+ * A calendar app renaming or recolouring a calendar: the project's name or colour changes in
+ * Todoist. A colour is snapped to the nearest of Todoist's own, since it holds no others, and
+ * the calendar shows that one from the next sync. Anything else (order, description, time zone,
+ * removing a property) is refused, and as WebDAV asks, one refusal means nothing is changed.
+ */
+const proppatch = async (cal: Cal, at: Where, body: El | null, url: URL) => {
+  const asked = (verb: "set" | "remove") =>
+    kids(body ?? undefined, D, verb).flatMap((v) => kids(v, D, "prop").flatMap((p) => p.children));
+  const sets = asked("set");
+  const removes = asked("remove");
+  const project = at.kind === "calendar" ? await cal.project(at.project) : undefined;
+  if (at.kind === "calendar" && !project) return respond(404, "No such Todoist project.");
+
+  const change: { name?: string; color?: string } = {};
+  const refused = new Set<El>(removes);
+  for (const p of sets) {
+    const value = p.text.trim();
+    if (project && p.ns === A && p.name === "calendar-color" && nearestColour(value))
+      change.color = nearestColour(value)!;
+    else if (project && p.ns === D && p.name === "displayname" && value && !project.inbox_project)
+      change.name = value;
+    else refused.add(p);
+  }
+  const all = [...sets, ...removes];
+  const stat = (props: El[], status: string) =>
+    props.length
+      ? `<d:propstat><d:prop>${props.map((p) => tag(p.ns, p.name)).join("")}</d:prop>` +
+        `<d:status>HTTP/1.1 ${status}</d:status></d:propstat>`
+      : "";
+  const out = (inner: string) =>
+    multistatus([`<d:response>${href(url.pathname)}${inner}</d:response>`]);
+  if (refused.size)
+    return out(
+      stat([...refused], "403 Forbidden") +
+        stat(
+          all.filter((p) => !refused.has(p)),
+          "424 Failed Dependency",
+        ),
+    );
+  if (project && (change.name || change.color))
+    await cal.api.sync([{ type: "project_update", args: { id: project.id, ...change } }]);
+  return out(stat(all, "200 OK"));
+};
+
+/** "#FF2968" or Apple's "#FF2968FF" -> the Todoist colour name nearest to it, or null. */
+export const nearestColour = (hex: string) => {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})(?:[0-9a-f]{2})?$/i.exec(hex.trim());
+  if (!m) return null;
+  const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x!, 16)) as [number, number, number];
+  let best: string | null = null;
+  let bestDistance = Infinity;
+  for (const [name, h] of Object.entries(COLOURS)) {
+    const [r2, g2, b2] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [
+      number,
+      number,
+      number,
+    ];
+    // Weighted for how eyes see it ("redmean"), so a pick lands on the colour it looks like.
+    const mean = (r + r2) / 2;
+    const d =
+      (2 + mean / 256) * (r - r2) ** 2 +
+      4 * (g - g2) ** 2 +
+      (2 + (255 - mean) / 256) * (b - b2) ** 2;
+    if (d < bestDistance) [best, bestDistance] = [name, d];
+  }
+  return best;
 };
 
 const object = async (
