@@ -19,6 +19,7 @@
     { "binding": "HAPPYHOUSESITTERS", "service": "mcp-happyhousesitters" },
     { "binding": "RIGHTTOKNOW", "service": "mcp-righttoknow" },
     { "binding": "QON", "service": "mcp-qon" },
-    { "binding": "ETHICALJOBS", "service": "mcp-ethicaljobs" }
+    { "binding": "ETHICALJOBS", "service": "mcp-ethicaljobs" },
+    { "binding": "OPENAPI", "service": "mcp-openapi" }
   ]
 }
