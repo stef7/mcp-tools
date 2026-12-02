@@ -720,6 +720,7 @@ it shares with `mcp-nc`; the `dav-` prefix says it serves calendar apps, not Cla
 | Calendar                       | Todoist                                                            |
 | ------------------------------ | ------------------------------------------------------------------ |
 | one calendar                   | one project (archived ones left out), in the project's colour      |
+| renaming or recolouring it     | renames or recolours the project (see below)                       |
 | an event                       | a task with a due date. Undated and completed tasks do not appear  |
 | title, description, categories | content, description, labels                                       |
 | all-day event                  | a date; a duration in days makes it run longer                     |
@@ -741,9 +742,15 @@ made in Todoist since the app last synced is a `412`, not an overwrite, because 
 ETag is a hash of the event as it would be written. Writes go through Todoist's Sync endpoint,
 because only there does a due date travel as a whole object (`{date, string, is_recurring}`).
 
+**Renaming or recolouring a calendar** in the app changes the project in Todoist, so every
+device and Todoist itself follow. Todoist has 20 colours and no others, so the project gets the
+nearest of them, while the exact colour picked is kept in KV (`DAV_MAP`) and is what the calendar
+goes on showing. Recolour the project in Todoist and Todoist's colour takes over again. The
+Inbox cannot be renamed (Todoist will not have it). A calendar's order, description or time zone
+cannot be changed here, and as WebDAV asks, a change that is refused in part is not made at all.
+
 **What it is not.** Only events: a calendar app's task lists (VTODO, as Apple Reminders uses) see
-nothing here. Reminders, priorities, sections and alarms are not mapped, and a calendar's name and
-colour belong to Todoist (`PROPPATCH` is refused; rename the project there). Nextcloud's own
+nothing here. Reminders, priorities, sections and alarms are not mapped. Nextcloud's own
 Calendar app cannot add an editable external CalDAV account, only read-only subscriptions, so
 this is for Apple Calendar (macOS, iOS), Thunderbird, DAVx5 (Android), GNOME Calendar, Evolution
 and the like.
@@ -774,12 +781,10 @@ public URL cannot serve as a pass-through for anyone else's token.
    On iOS: Settings -> Calendar -> Accounts -> Add Account -> Other -> Add CalDAV Account. In
    Thunderbird: New Calendar -> On the Network, with the `/dav/` address.
 
-**Events made in an app** come back under the task's id after the next sync unless the worker has
-a KV namespace bound as `DAV_MAP`, in which case they keep the file name and UID the app gave
-them. Without it nothing breaks: the app sees its event replaced by the same event under a new
-name. To add it: `npx wrangler kv namespace create dav-todoist`, then add
-`"kv_namespaces": [{ "binding": "DAV_MAP", "id": "<the id>" }]` to
-`workers/dav-todoist/wrangler.json`.
+**`DAV_MAP`**, the KV namespace `dav-todoist` bound in `wrangler.json`, keeps the two things
+Todoist has no field for: the exact colour picked for a calendar, and the file name and UID an app
+gave an event it made. Without it nothing breaks: a colour shows as Todoist's nearest, and an
+app's event comes back under the task's id after the next sync.
 
 The tests run against `scripts/mock-todoist.mjs`.
 
