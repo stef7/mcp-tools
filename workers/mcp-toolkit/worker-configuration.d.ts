@@ -14,6 +14,7 @@ interface __BaseEnv_Env {
 	HAPPYHOUSESITTERS: Fetcher /* mcp-happyhousesitters */;
 	RIGHTTOKNOW: Fetcher /* mcp-righttoknow */;
 	QON: Fetcher /* mcp-qon */;
+	ETHICALJOBS: Fetcher /* mcp-ethicaljobs */;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
