@@ -1,0 +1,148 @@
+/**
+ * Todoist as a set of calendars: one per project, holding that project's scheduled tasks. The
+ * operations here are what both doors use — CalDAV for calendar apps, MCP for Claude — so a
+ * change made through either is the same change.
+ */
+import { addCommand, spanOf, updateCommand, type Change, type Span } from "./model";
+import { client, TodoistError, type Client, type Project, type Task, type User } from "./todoist";
+
+export type How = "unschedule" | "complete" | "delete";
+export const HOWS: readonly How[] = ["unschedule", "complete", "delete"];
+
+/** The file name and UID an event goes by. A calendar app's own, if it made the event. */
+export type Names = { file: string; uid: string };
+
+const UID = /^todoist-([A-Za-z0-9_-]+)@mcp-todoist$/;
+export const defaultNames = (id: string): Names => ({
+  file: `${id}.ics`,
+  uid: `todoist-${id}@mcp-todoist`,
+});
+/** The task a UID of ours names, if it is one of ours. */
+export const idFromUid = (uid: string) => UID.exec(uid)?.[1];
+/** The task a file name of ours names, if it is one of ours. */
+export const idFromFile = (file: string) => /^([A-Za-z0-9_-]+)\.ics$/.exec(file)?.[1];
+
+export const open = async (token: string, env: Env, zone?: string) => {
+  const api: Client = client(token, env);
+  const user: User = await api.user();
+  const tz = zone || user.tz_info?.timezone || "UTC";
+  const kv = env.DAV_MAP;
+  const key = (id: string) => `names:${user.id}:${id}`;
+
+  let projects: Promise<Project[]> | undefined;
+  let tasks: Promise<Task[]> | undefined;
+  let kept: Promise<Map<string, Names>> | undefined;
+
+  const self = {
+    api,
+    user,
+    tz,
+    projects: () => (projects ??= api.projects()),
+    async project(id: string) {
+      return (await self.projects()).find((p) => p.id === id);
+    },
+    /** Every open task with a due date, across all projects, fetched once per request. */
+    scheduled: () =>
+      (tasks ??= api
+        .tasks()
+        .then((all) => all.filter((t) => t.due && !t.checked && !t.is_deleted))),
+    async inProject(projectId: string) {
+      return (await self.scheduled()).filter((t) => t.project_id === projectId);
+    },
+    span: (t: Task): Span => spanOf(t, tz)!,
+
+    /**
+     * The names calendar apps gave the events they made, by task id. Kept in KV as metadata on
+     * one key per task, so a single listing reads them all instead of one read per event.
+     */
+    kept: () =>
+      (kept ??= (async () => {
+        const out = new Map<string, Names>();
+        if (!kv) return out;
+        let cursor: string | undefined;
+        do {
+          const page = await kv.list<Names>({ prefix: key(""), ...(cursor ? { cursor } : {}) });
+          for (const k of page.keys)
+            if (k.metadata) out.set(k.name.slice(key("").length), k.metadata);
+          cursor = page.list_complete ? undefined : page.cursor;
+        } while (cursor);
+        return out;
+      })()),
+    async names(id: string): Promise<Names> {
+      return (await self.kept()).get(id) ?? defaultNames(id);
+    },
+    async remember(id: string, names: Names) {
+      const ours = defaultNames(id);
+      if (!kv) return;
+      if (names.file === ours.file && names.uid === ours.uid) {
+        if ((await self.kept()).has(id)) await kv.delete(key(id));
+        return;
+      }
+      // KV metadata holds 1024 bytes. A name too long to keep falls back to ours after a sync.
+      if (JSON.stringify(names).length > 1000) return;
+      await kv.put(key(id), "", { metadata: names });
+      (await self.kept()).set(id, names);
+    },
+    /** The task a file name stands for, if any: an app's own name from KV, else ours by shape. */
+    async idForFile(file: string) {
+      for (const [id, n] of await self.kept()) if (n.file === file) return id;
+      return idFromFile(file);
+    },
+    /** The task a UID stands for, if any. */
+    async idForUid(uid: string) {
+      for (const [id, n] of await self.kept()) if (n.uid === uid) return id;
+      return idFromUid(uid);
+    },
+    async task(id: string) {
+      try {
+        const t = await api.task(id);
+        return t.checked || t.is_deleted ? null : t;
+      } catch (e) {
+        if (e instanceof TodoistError && (e.status === 404 || e.status === 400)) return null;
+        throw e;
+      }
+    },
+
+    async create(projectId: string, change: Change & { content: string }) {
+      const cmd = addCommand(projectId, change, tz);
+      const ids = await api.sync([cmd]);
+      const id = ids[cmd.temp_id!];
+      if (!id) throw new TodoistError("Todoist made the task but did not say its id.", 502);
+      return api.task(id);
+    },
+    async update(task: Task, change: Change) {
+      const cmd = updateCommand(task, change, tz);
+      if (!cmd) return task;
+      await api.sync([cmd]);
+      return api.task(task.id);
+    },
+    async move(task: Task, projectId: string) {
+      if (task.project_id === projectId) return task;
+      await api.sync([{ type: "item_move", args: { id: task.id, project_id: projectId } }]);
+      return api.task(task.id);
+    },
+    /**
+     * Takes a task off the calendar. "unschedule" clears its date, except that a repeating task
+     * is completed instead, which moves it on to its next occurrence: clearing the date would
+     * throw away the rule, and "not this one" is what deleting one occurrence means.
+     */
+    async remove(task: Task, how: How) {
+      if (how === "delete") {
+        await api.sync([{ type: "item_delete", args: { id: task.id } }]);
+        return "deleted";
+      }
+      if (how === "complete" || task.due?.is_recurring) {
+        await api.sync([{ type: "item_close", args: { id: task.id } }]);
+        return task.due?.is_recurring ? "completed this occurrence" : "completed";
+      }
+      await api.sync([{ type: "item_update", args: { id: task.id, due: null } }]);
+      return "unscheduled";
+    },
+  };
+  return self;
+};
+export type Cal = Awaited<ReturnType<typeof open>>;
+
+/** What deleting does when nobody says: DAV_DELETE, else "unschedule". */
+export const defaultHow = (env: Env): How =>
+  HOWS.includes(env.DAV_DELETE as How) ? (env.DAV_DELETE as How) : "unschedule";
