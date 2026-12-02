@@ -1,14 +1,8 @@
 /** Set in the dashboard or with wrangler, so `wrangler types` cannot see them. Declared here. */
 interface Env {
   /**
-   * A Todoist API token (Settings -> Integrations -> Developer) for the MCP tools, used when the
-   * connector sends none of its own in X-Auth-Token. A secret. CalDAV never uses it: a calendar
-   * app signs in with its own token as the password.
-   */
-  TODOIST_TOKEN?: string;
-  /**
-   * Comma-separated Todoist account emails allowed to sign in over CalDAV. Unset, any valid
-   * Todoist token is let through (the worker then works as a pass-through for whoever has one).
+   * Comma-separated Todoist account emails allowed to sign in. Required: unset, every sign-in is
+   * refused, since the worker is public and would otherwise serve anyone with a Todoist token.
    */
   DAV_ALLOWED_EMAILS?: string;
   /**

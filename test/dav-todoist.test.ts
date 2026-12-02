@@ -1,16 +1,17 @@
 /**
- * mcp-todoist against the fake Todoist in scripts/mock-todoist.mjs.
+ * dav-todoist against the fake Todoist in scripts/mock-todoist.mjs.
  *
- * Three things are pinned down. CalDAV as calendar apps speak it: discovery, listing, ETags and
+ * Two things are pinned down. CalDAV as calendar apps speak it: discovery, listing, ETags and
  * CTags, and every kind of write (an edit, a new event, a move, a delete) landing on the task the
- * way it should, with a repeating task keeping its rule. The MCP tools making the same changes.
- * And what must not happen: a write over a newer change, a second task where a move was meant,
+ * way it should, with a repeating task keeping its rule. And what must not happen: a sign-in from
+ * an account not on the list, a write over a newer change, a second task where a move was meant,
  * a repeating rule silently dropped, a task destroyed by a calendar delete, a token in output.
  */
-import { createExecutionContext, env } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, inject, it } from "vitest";
-import Worker from "../workers/mcp-todoist/src/index";
-import { parseXml } from "../workers/mcp-todoist/src/xml";
+import worker from "../workers/dav-todoist/src/index";
+import { handleDav } from "../workers/dav-todoist/src/dav";
+import { parseXml } from "../workers/dav-todoist/src/xml";
 
 const base = inject("todoistBase");
 const TOKEN = inject("todoistToken");
@@ -18,15 +19,15 @@ const AUTH = { Authorization: `Basic ${btoa(`anyone:${TOKEN}`)}` };
 const HOST = "https://todoist.example";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Res = { content: { text: string }[]; isError?: boolean };
 
-const worker = () => new Worker(createExecutionContext(), env);
+/** The worker's own fetch, which takes the environment as a second argument. */
+const get = (request: Request) => worker.fetch(request, env);
 const dav = (
   method: string,
   path: string,
   init: { body?: string; headers?: Record<string, string> } = {},
 ) =>
-  worker().fetch(
+  get(
     new Request(`${HOST}${path}`, {
       method,
       headers: { ...AUTH, ...init.headers },
@@ -40,18 +41,6 @@ const plant = async (task: Json) =>
 const stored = async (id: string) =>
   (await (await fetch(`${base}/__mock/task/${id}`)).json()) as Json;
 const requests = async () => (await (await fetch(`${base}/__mock/requests`)).json()) as Json[];
-
-const call = (
-  name: string,
-  args: Json = {},
-  headers: Record<string, string> = { "x-auth-token": TOKEN },
-) => worker().call(name, args, { search: "", headers }) as Promise<Res>;
-const ok = async (name: string, args: Json = {}) => {
-  const r = await call(name, args);
-  expect(r.isError, `${name}: ${r.content[0]?.text}`).toBeFalsy();
-  return JSON.parse(r.content[0]!.text) as Json;
-};
-const yes = { user_confirmed: true };
 
 const PROPS = `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><d:resourcetype/><cs:getctag/><d:getetag/><a:calendar-color/><c:supported-calendar-component-set/><d:current-user-principal/><c:calendar-home-set/></d:prop></d:propfind>`;
 const query = (start?: string, end?: string, comp = "VEVENT") =>
@@ -96,18 +85,16 @@ beforeEach(async () => {
 
 describe("CalDAV: signing in and finding the calendars", () => {
   it("sends apps from /.well-known/caldav to /dav/", async () => {
-    const r = await worker().fetch(
-      new Request(`${HOST}/.well-known/caldav`, { redirect: "manual" }),
-    );
+    const r = await get(new Request(`${HOST}/.well-known/caldav`, { redirect: "manual" }));
     expect(r.status).toBe(301);
     expect(r.headers.get("Location")).toBe("/dav/");
   });
 
   it("asks for a login, and refuses a wrong token without repeating it", async () => {
-    const none = await worker().fetch(new Request(`${HOST}/dav/`, { method: "PROPFIND" }));
+    const none = await get(new Request(`${HOST}/dav/`, { method: "PROPFIND" }));
     expect(none.status).toBe(401);
     expect(none.headers.get("WWW-Authenticate")).toMatch(/^Basic/);
-    const wrong = await worker().fetch(
+    const wrong = await get(
       new Request(`${HOST}/dav/`, {
         method: "PROPFIND",
         headers: { Authorization: `Basic ${btoa("x:wrong-token-123")}` },
@@ -115,6 +102,25 @@ describe("CalDAV: signing in and finding the calendars", () => {
     );
     expect(wrong.status).toBe(401);
     expect(await wrong.text()).not.toContain("wrong-token-123");
+  });
+
+  it("accepts nobody until DAV_ALLOWED_EMAILS is set, and only the accounts it lists", async () => {
+    const as = (list: string) =>
+      handleDav(new Request(`${HOST}/dav/`, { method: "PROPFIND", headers: AUTH }), {
+        ...env,
+        DAV_ALLOWED_EMAILS: list,
+      });
+    const unset = await as("");
+    expect(unset.status).toBe(403);
+    expect(await unset.text()).toContain("set DAV_ALLOWED_EMAILS");
+    expect((await as("someone@else.org")).status).toBe(403);
+    expect((await as("someone@else.org, ME@example.com")).status).toBe(207);
+  });
+
+  it("says what it is at /, for a person who opens the URL", async () => {
+    const r = await get(new Request(`${HOST}/`));
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain(`${HOST}/dav/`);
   });
 
   it("walks from / to the principal to one calendar per open project", async () => {
@@ -203,7 +209,7 @@ describe("CalDAV: tasks as events", () => {
     expect(f).toContain("SUMMARY:Dentist");
     expect(f).toContain("DESCRIPTION:Bring the referral\\; ask\\, about x-rays");
     expect(f).toContain("CATEGORIES:health");
-    expect(f).toContain(`UID:todoist-${floating.id}@mcp-todoist`);
+    expect(f).toContain(`UID:todoist-${floating.id}@dav-todoist`);
     // No duration: the default half hour.
     expect(await get(fixed.id)).toContain("DTSTART:20261203T050000Z\r\nDTEND:20261203T053000Z");
     const a = await get(allDay.id);
@@ -302,7 +308,7 @@ describe("CalDAV: writing back", () => {
   it("refuses an edit made against an older version of the task", async () => {
     const t = await plant({ content: "A", project_id: "work1", due: { date: "2026-12-10" } });
     const r = await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, {
-      body: event(["DTSTART;VALUE=DATE:20261211", "SUMMARY:B"], `todoist-${t.id}@mcp-todoist`),
+      body: event(["DTSTART;VALUE=DATE:20261211", "SUMMARY:B"], `todoist-${t.id}@dav-todoist`),
       headers: { "If-Match": '"stale"' },
     });
     expect(r.status).toBe(412);
@@ -411,88 +417,5 @@ describe("CalDAV: writing back", () => {
     expect(await r.text()).toContain("403 Forbidden");
     // Workers cannot build a MKCALENDAR request; MKCOL takes the same path.
     expect((await dav("MKCOL", "/dav/calendars/new/")).status).toBe(403);
-  });
-});
-
-describe("MCP tools", () => {
-  it("lists calendars and events in Todoist's time zone", async () => {
-    await plant({
-      content: "Dentist",
-      project_id: "work1",
-      due: { date: "2026-12-03T10:00:00", string: "3 Dec 10am" },
-      duration: { amount: 60, unit: "minute" },
-    });
-    const cals = await ok("todoist_list_calendars");
-    expect(cals["timezone"]).toBe("Australia/Melbourne");
-    expect(cals["calendars"].map((c: Json) => c.name)).toEqual(["Inbox", "Work"]);
-    const evs = (await ok("todoist_list_events", { from: "2026-12-01", to: "2026-12-31" }))[
-      "events"
-    ];
-    expect(evs).toHaveLength(1);
-    expect(evs[0]).toMatchObject({
-      title: "Dentist",
-      start: "2026-12-03T10:00:00+11:00",
-      end: "2026-12-03T11:00:00+11:00",
-      calendar: "Work",
-      all_day: false,
-    });
-  });
-
-  it("creates, reschedules (keeping length), moves and unschedules, all confirmed", async () => {
-    const unconfirmed = await call("todoist_create_event", { title: "X", start: "2026-12-05" });
-    expect(unconfirmed.isError).toBe(true);
-    const made = (
-      await ok("todoist_create_event", {
-        title: "Workshop",
-        start: "2026-12-05T13:00",
-        end: "2026-12-05T15:00",
-        calendar: "work",
-        ...yes,
-      })
-    )["created"];
-    expect(made).toMatchObject({
-      start: "2026-12-05T13:00:00+11:00",
-      end: "2026-12-05T15:00:00+11:00",
-      calendar: "Work",
-    });
-    const moved = (
-      await ok("todoist_update_event", { id: made.id, start: "2026-12-06T09:00", ...yes })
-    )["updated"];
-    expect(moved).toMatchObject({
-      start: "2026-12-06T09:00:00+11:00",
-      end: "2026-12-06T11:00:00+11:00",
-    });
-    expect((await ok("todoist_move_event", { id: made.id, calendar: "Inbox", ...yes }))["to"]).toBe(
-      "Inbox",
-    );
-    expect((await ok("todoist_delete_event", { id: made.id, ...yes }))["done"]).toBe("unscheduled");
-    expect((await stored(made.id)).due).toBeNull();
-  });
-
-  it("makes an all-day event whose end is its last day", async () => {
-    const made = (
-      await ok("todoist_create_event", {
-        title: "Leave",
-        start: "2026-12-21",
-        end: "2026-12-23",
-        ...yes,
-      })
-    )["created"];
-    expect(made).toMatchObject({
-      all_day: true,
-      start: "2026-12-21",
-      end: "2026-12-23",
-      calendar: "Inbox",
-    });
-    expect((await stored(made.id)).duration).toEqual({ amount: 3, unit: "day" });
-  });
-
-  it("says what is missing without a token, and status never shows one", async () => {
-    const r = await call("todoist_list_calendars", {}, {});
-    expect(r.isError).toBe(true);
-    expect(r.content[0]!.text).toContain("X-Auth-Token");
-    const s = await ok("todoist_status");
-    expect(s["account"]).toBe("me@example.com");
-    expect(JSON.stringify(s)).not.toContain(TOKEN);
   });
 });

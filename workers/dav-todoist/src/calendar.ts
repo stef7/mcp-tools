@@ -1,7 +1,6 @@
 /**
- * Todoist as a set of calendars: one per project, holding that project's scheduled tasks. The
- * operations here are what both doors use — CalDAV for calendar apps, MCP for Claude — so a
- * change made through either is the same change.
+ * Todoist as a set of calendars: one per project, holding that project's scheduled tasks, and
+ * the few things a calendar app can do to them.
  */
 import { addCommand, spanOf, updateCommand, type Change, type Span } from "./model";
 import { client, TodoistError, type Client, type Project, type Task, type User } from "./todoist";
@@ -12,10 +11,10 @@ export const HOWS: readonly How[] = ["unschedule", "complete", "delete"];
 /** The file name and UID an event goes by. A calendar app's own, if it made the event. */
 export type Names = { file: string; uid: string };
 
-const UID = /^todoist-([A-Za-z0-9_-]+)@mcp-todoist$/;
+const UID = /^todoist-([A-Za-z0-9_-]+)@dav-todoist$/;
 export const defaultNames = (id: string): Names => ({
   file: `${id}.ics`,
-  uid: `todoist-${id}@mcp-todoist`,
+  uid: `todoist-${id}@dav-todoist`,
 });
 /** The task a UID of ours names, if it is one of ours. */
 export const idFromUid = (uid: string) => UID.exec(uid)?.[1];

@@ -1,5 +1,5 @@
 /**
- * A fake Todoist, as much of API v1 as mcp-todoist uses, to test against without an account.
+ * A fake Todoist, as much of API v1 as dav-todoist uses, to test against without an account.
  *
  * It answers the way the real API does where that matters:
  *   - Bearer auth on everything under /api/v1/; anything else is a 401
