@@ -23,6 +23,7 @@ workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
 workers/mcp-righttoknow/     FOI requests on Right to Know: JSON only, challenged pages behind `full_` tools
 workers/mcp-qon/             Senate questions on notice and estimates questions, from aph.gov.au/qon
+workers/mcp-ethicaljobs/     jobs on ethicaljobs.com.au: search with the site's filters, read one job
 workers/mcp-helios/          Helios Voting: read, verify and run elections. Its own door, not in the toolkit
 workers/mcp-printify/        Printify: search its API, call it, upload artwork. Its own door too
 workers/mcp-nc/              Nextcloud calendars over CalDAV, read and write. Its own door too
