@@ -9,7 +9,10 @@
  * network) comes back as a tool result with isError set. Nothing is thrown.
  */
 import { tool, type Ctx, type Result, type Tools } from "../../../core/mcp";
+import { shape } from "../../../core/openapi";
 import { NO_TOKEN, explain, send } from "./printify";
+
+export { shape };
 import {
   checkCall,
   inline,
@@ -23,8 +26,6 @@ import {
 
 export const ALLOW = "PRINTIFY_ALLOW_DESTRUCTIVE";
 const UPLOAD = "/v1/uploads/images.json";
-/** Past this, a result is cut down: a catalogue listing runs to megabytes. */
-const MAX_CHARS = 60_000;
 
 /**
  * What stays off unless the variable says otherwise, written as rules rather than a list of
@@ -105,68 +106,6 @@ const describe = (op: Operation, ix: Index, env: Env, full: boolean) => {
   };
 };
 
-// ─── Shrinking a response to what was asked for ────────────────────────────────────────────────
-
-type Shaping = { find?: string | undefined; fields?: string[] | undefined };
-
-/**
- * The list inside a response: the response itself (shops, blueprints), the `data` of a paginated
- * one (products, orders), or the one array a small wrapper exists to carry (a provider's
- * `{ id, title, variants }`). A product has a `variants` array too, but it is a single thing with
- * many fields, and is left whole.
- */
-const listIn = (data: unknown): { items: unknown[]; put(items: unknown[]): unknown } | null => {
-  if (Array.isArray(data)) return { items: data, put: (items) => items };
-  if (!data || typeof data !== "object") return null;
-  const obj = data as Record<string, unknown>;
-  const arrays = Object.keys(obj).filter((k) => Array.isArray(obj[k]));
-  const key = Array.isArray(obj["data"])
-    ? "data"
-    : arrays.length === 1 && Object.keys(obj).length <= 3
-      ? arrays[0]
-      : undefined;
-  return key ? { items: obj[key] as unknown[], put: (items) => ({ ...obj, [key]: items }) } : null;
-};
-
-const pick = (item: unknown, fields: string[]) =>
-  item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(fields.filter((f) => f in item).map((f) => [f, (item as never)[f]]))
-    : item;
-
-/**
- * Applies `find` and `fields`, then cuts a list that is still too long to hand back. The notes
- * say what was left out, so a short answer is never mistaken for a complete one.
- */
-export const shape = (data: unknown, { find, fields }: Shaping, max = MAX_CHARS) => {
-  const notes: string[] = [];
-  const list = listIn(data);
-  if (!list) {
-    if (find) notes.push("find was ignored: the response is not a list.");
-    const one = fields?.length ? pick(data, fields) : data;
-    const size = JSON.stringify(one ?? null).length;
-    if (size <= max) return { data: one, notes };
-    notes.push(`The response is ${size} characters; only the start is shown. Use fields.`);
-    return { data: JSON.stringify(one).slice(0, max) + "…", notes };
-  }
-  let items = list.items;
-  const total = items.length;
-  if (find) {
-    const needle = find.toLowerCase();
-    items = items.filter((i) => JSON.stringify(i).toLowerCase().includes(needle));
-    notes.push(`find "${find}" kept ${items.length} of ${total} items.`);
-  }
-  if (fields?.length) items = items.map((i) => pick(i, fields));
-  const kept = items.length;
-  while (items.length > 1 && JSON.stringify(items).length > max)
-    items = items.slice(0, Math.ceil(items.length / 2));
-  if (items.length < kept)
-    notes.push(
-      `Too long to show in full: the first ${items.length} of ${kept} items are here. ` +
-        "Narrow it with find (text an item must contain) or fields (the keys to keep).",
-    );
-  return { data: list.put(items), notes };
-};
-
 // ─── The tools ─────────────────────────────────────────────────────────────────────────────────
 
 type CallArgs = {
@@ -196,11 +135,17 @@ const run = async (ix: Index, args: CallArgs, c: Ctx): Promise<Result> => {
         `variable on the worker is "true", and it is not. Nothing was sent to Printify.`,
     );
 
-  const checked = checkCall(ix, found, {
-    ...(args.path_params ? { pathParams: args.path_params } : {}),
-    ...(args.query ? { query: args.query } : {}),
-    ...(args.body === undefined ? {} : { body: args.body }),
-  });
+  const checked = checkCall(
+    ix,
+    found,
+    {
+      ...(args.path_params ? { pathParams: args.path_params } : {}),
+      ...(args.query ? { query: args.query } : {}),
+      ...(args.body === undefined ? {} : { body: args.body }),
+      // Printify's trimmed spec never marks a body required, though every write needs one.
+    },
+    { bodyAlwaysChecked: true },
+  );
   if (checked.errors.length)
     return fail(
       `${name} was not sent: it does not match Printify's API description.\n` +

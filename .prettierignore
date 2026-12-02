@@ -4,3 +4,4 @@ worker-configuration.d.ts
 bundles
 core/vendor
 workers/mcp-printify/src/spec.json
+test/fixtures/openai-ads-openapi.json
