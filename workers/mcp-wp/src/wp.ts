@@ -134,6 +134,14 @@ export const headerLogin = (base: string, c: Ctx): { creds?: Creds; why: string 
         "X-Auth-Token: sent but ignored — it is used only on a connector for exactly one site " +
         `(?wp=${host}), so the login never reaches a site it was not meant for.`,
     };
+  // mcp-openapi reads the same header for an API key. On a toolkit connector naming both, there
+  // is no telling whose it is, so neither uses it.
+  if (c.params.get("api") || c.params.get("spec"))
+    return {
+      why:
+        "X-Auth-Token: sent but ignored — this connector also names an API (?api= or ?spec=), " +
+        "which reads the same header.",
+    };
   const creds = pairOf(value.trim());
   if (!creds) return { why: 'X-Auth-Token: sent but unreadable — it should be "user:password".' };
   return { creds, why: `X-Auth-Token: used — user ${creds.user}` };
