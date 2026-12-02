@@ -84,7 +84,7 @@ export const serialise = (c: Comp) => lines(c).join("\r\n") + "\r\n";
 
 /** TEXT values escape backslash, semicolon, comma and newline. */
 export const escapeText = (s: string) =>
-  s.replace(/\\/g, "\\\\").replace(/;/g, "\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 export const unescapeText = (s: string) =>
   s.replace(/\\([\;,nN])/g, (_, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
 
