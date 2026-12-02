@@ -11,7 +11,8 @@ export default defineConfig({
         // worker sees nobody signed in and, by design, offers no write tools at all.
         dev: { access: { aud: "test", identity: { email: "me@example.com" } } },
         // mcp-ghost keeps member sessions here; mcp-wp does not use it.
-        kvNamespaces: ["SESSIONS"],
+        // mcp-todoist keeps the names calendar apps gave their events here.
+        kvNamespaces: ["SESSIONS", "DAV_MAP"],
         // mcp-mail's inbox, and the bucket its raw messages and attachments go to.
         d1Databases: ["MAIL_DB"],
         r2Buckets: ["MAIL_FILES"],
@@ -20,6 +21,8 @@ export default defineConfig({
           LOCAL_PASS: "secretpass",
           MAIL_READERS: "me@example.com",
           MAIL_ALLOWED_FROM: "me@proton.me, @proton.me",
+          // The fake Todoist that test/global-setup.ts starts.
+          TODOIST_API_BASE: "http://localhost:8793",
         },
       },
     }),

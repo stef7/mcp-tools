@@ -1,0 +1,498 @@
+/**
+ * mcp-todoist against the fake Todoist in scripts/mock-todoist.mjs.
+ *
+ * Three things are pinned down. CalDAV as calendar apps speak it: discovery, listing, ETags and
+ * CTags, and every kind of write (an edit, a new event, a move, a delete) landing on the task the
+ * way it should, with a repeating task keeping its rule. The MCP tools making the same changes.
+ * And what must not happen: a write over a newer change, a second task where a move was meant,
+ * a repeating rule silently dropped, a task destroyed by a calendar delete, a token in output.
+ */
+import { createExecutionContext, env } from "cloudflare:test";
+import { beforeEach, describe, expect, inject, it } from "vitest";
+import Worker from "../workers/mcp-todoist/src/index";
+import { parseXml } from "../workers/mcp-todoist/src/xml";
+
+const base = inject("todoistBase");
+const TOKEN = inject("todoistToken");
+const AUTH = { Authorization: `Basic ${btoa(`anyone:${TOKEN}`)}` };
+const HOST = "https://todoist.example";
+
+type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Res = { content: { text: string }[]; isError?: boolean };
+
+const worker = () => new Worker(createExecutionContext(), env);
+const dav = (
+  method: string,
+  path: string,
+  init: { body?: string; headers?: Record<string, string> } = {},
+) =>
+  worker().fetch(
+    new Request(`${HOST}${path}`, {
+      method,
+      headers: { ...AUTH, ...init.headers },
+      ...(init.body !== undefined ? { body: init.body } : {}),
+    }),
+  );
+const plant = async (task: Json) =>
+  (await (
+    await fetch(`${base}/__mock/task`, { method: "POST", body: JSON.stringify(task) })
+  ).json()) as Json;
+const stored = async (id: string) =>
+  (await (await fetch(`${base}/__mock/task/${id}`)).json()) as Json;
+const requests = async () => (await (await fetch(`${base}/__mock/requests`)).json()) as Json[];
+
+const call = (
+  name: string,
+  args: Json = {},
+  headers: Record<string, string> = { "x-auth-token": TOKEN },
+) => worker().call(name, args, { search: "", headers }) as Promise<Res>;
+const ok = async (name: string, args: Json = {}) => {
+  const r = await call(name, args);
+  expect(r.isError, `${name}: ${r.content[0]?.text}`).toBeFalsy();
+  return JSON.parse(r.content[0]!.text) as Json;
+};
+const yes = { user_confirmed: true };
+
+const PROPS = `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><d:resourcetype/><cs:getctag/><d:getetag/><a:calendar-color/><c:supported-calendar-component-set/><d:current-user-principal/><c:calendar-home-set/></d:prop></d:propfind>`;
+const query = (start?: string, end?: string, comp = "VEVENT") =>
+  `<?xml version="1.0"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="${comp}">${
+    start ? `<c:time-range start="${start}" end="${end}"/>` : ""
+  }</c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+
+/** A multistatus -> {href: {prop name: text}} for the 200 propstats. */
+const statuses = async (r: Response) => {
+  expect(r.status).toBe(207);
+  const doc = parseXml(await r.text())!;
+  const out: Record<string, Record<string, string>> = {};
+  for (const resp of doc.children) {
+    const href = resp.children.find((c) => c.name === "href")!.text;
+    out[href] = {};
+    for (const ps of resp.children.filter((c) => c.name === "propstat")) {
+      const status = ps.children.find((c) => c.name === "status")!.text;
+      if (!status.includes("200")) continue;
+      for (const p of ps.children.find((c) => c.name === "prop")!.children)
+        out[href]![p.name] = p.text || p.children.map((c) => c.name).join(",");
+    }
+  }
+  return out;
+};
+const event = (lines: string[], uid = "app-event-1") =>
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//a calendar app//EN",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    "DTSTAMP:20261201T000000Z",
+    ...lines,
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+
+beforeEach(async () => {
+  await fetch(`${base}/__mock/reset`, { method: "POST" });
+});
+
+describe("CalDAV: signing in and finding the calendars", () => {
+  it("sends apps from /.well-known/caldav to /dav/", async () => {
+    const r = await worker().fetch(
+      new Request(`${HOST}/.well-known/caldav`, { redirect: "manual" }),
+    );
+    expect(r.status).toBe(301);
+    expect(r.headers.get("Location")).toBe("/dav/");
+  });
+
+  it("asks for a login, and refuses a wrong token without repeating it", async () => {
+    const none = await worker().fetch(new Request(`${HOST}/dav/`, { method: "PROPFIND" }));
+    expect(none.status).toBe(401);
+    expect(none.headers.get("WWW-Authenticate")).toMatch(/^Basic/);
+    const wrong = await worker().fetch(
+      new Request(`${HOST}/dav/`, {
+        method: "PROPFIND",
+        headers: { Authorization: `Basic ${btoa("x:wrong-token-123")}` },
+      }),
+    );
+    expect(wrong.status).toBe(401);
+    expect(await wrong.text()).not.toContain("wrong-token-123");
+  });
+
+  it("walks from / to the principal to one calendar per open project", async () => {
+    const root = await statuses(
+      await dav("PROPFIND", "/", { body: PROPS, headers: { Depth: "0" } }),
+    );
+    expect(root["/dav/"]!["current-user-principal"]).toBe("href");
+    const principal = await dav("PROPFIND", "/dav/principal/", {
+      body: PROPS,
+      headers: { Depth: "0" },
+    });
+    expect(await principal.clone().text()).toContain("<d:href>/dav/calendars/</d:href>");
+    const home = await statuses(
+      await dav("PROPFIND", "/dav/calendars/", { body: PROPS, headers: { Depth: "1" } }),
+    );
+    expect(Object.keys(home)).toEqual([
+      "/dav/calendars/",
+      "/dav/calendars/inbox1/",
+      "/dav/calendars/work1/",
+    ]);
+    const work = home["/dav/calendars/work1/"]!;
+    expect(work["displayname"]).toBe("Work");
+    expect(work["resourcetype"]).toBe("collection,calendar");
+    expect(work["calendar-color"]).toBe("#4180ff");
+    expect(work["getctag"]).toMatch(/^"[0-9a-f]+"$/);
+  });
+
+  it("follows Todoist's cursors past the first page", async () => {
+    for (let i = 0; i < 7; i++)
+      await plant({ content: `T${i}`, project_id: "work1", due: { date: "2026-12-10" } });
+    const r = await statuses(
+      await dav("REPORT", "/dav/calendars/work1/", { body: query(), headers: { Depth: "1" } }),
+    );
+    expect(Object.keys(r)).toHaveLength(7);
+  });
+});
+
+describe("CalDAV: tasks as events", () => {
+  it("shows floating, fixed, all-day and repeating tasks, and leaves out the rest", async () => {
+    const floating = await plant({
+      content: "Dentist",
+      project_id: "work1",
+      due: { date: "2026-12-03T10:00:00", string: "3 Dec 10am", is_recurring: false },
+      duration: { amount: 60, unit: "minute" },
+      labels: ["health"],
+      description: "Bring the referral; ask, about x-rays",
+    });
+    const fixed = await plant({
+      content: "Call Jakarta",
+      project_id: "work1",
+      due: { date: "2026-12-03T05:00:00Z", timezone: "Asia/Jakarta", string: "3 Dec 12pm" },
+    });
+    const allDay = await plant({
+      content: "Conference",
+      project_id: "work1",
+      due: { date: "2026-12-07", string: "7 Dec" },
+      duration: { amount: 3, unit: "day" },
+    });
+    const weekly = await plant({
+      content: "Stand-up",
+      project_id: "work1",
+      due: { date: "2026-12-04T09:00:00", string: "every week at 9am", is_recurring: true },
+    });
+    await plant({ content: "No date", project_id: "work1" });
+    await plant({
+      content: "Done",
+      project_id: "work1",
+      due: { date: "2026-12-03" },
+      checked: true,
+    });
+
+    const all = await (await dav("REPORT", "/dav/calendars/work1/", { body: query() })).text();
+    const ids = [...all.matchAll(/X-TODOIST-ID:(\w+)/g)].map((m) => m[1]);
+    expect(ids.sort()).toEqual([floating.id, fixed.id, allDay.id, weekly.id].sort());
+
+    const get = async (id: string) => {
+      const r = await dav("GET", `/dav/calendars/work1/${id}.ics`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("ETag")).toMatch(/^"[0-9a-f]+"$/);
+      return (await r.text()).replace(/\r\n /g, "");
+    };
+    const f = await get(floating.id);
+    // 10:00 in Melbourne in December is 23:00 UTC the day before; an hour long.
+    expect(f).toContain("DTSTART:20261202T230000Z");
+    expect(f).toContain("DTEND:20261203T000000Z");
+    expect(f).toContain("SUMMARY:Dentist");
+    expect(f).toContain("DESCRIPTION:Bring the referral\\; ask\\, about x-rays");
+    expect(f).toContain("CATEGORIES:health");
+    expect(f).toContain(`UID:todoist-${floating.id}@mcp-todoist`);
+    // No duration: the default half hour.
+    expect(await get(fixed.id)).toContain("DTSTART:20261203T050000Z\r\nDTEND:20261203T053000Z");
+    const a = await get(allDay.id);
+    expect(a).toContain("DTSTART;VALUE=DATE:20261207");
+    expect(a).toContain("DTEND;VALUE=DATE:20261210");
+    const w = await get(weekly.id);
+    expect(w).toContain("X-TODOIST-RECURRENCE:every week at 9am");
+    expect(w).not.toContain("RRULE");
+  });
+
+  it("answers a time-range query with what overlaps it, and a VTODO query with nothing", async () => {
+    await plant({ content: "In", project_id: "work1", due: { date: "2026-12-10" } });
+    await plant({ content: "Out", project_id: "work1", due: { date: "2027-02-10" } });
+    const r = await (
+      await dav("REPORT", "/dav/calendars/work1/", {
+        body: query("20261201T000000Z", "20270101T000000Z"),
+      })
+    ).text();
+    expect(r).toContain("SUMMARY:In");
+    expect(r).not.toContain("SUMMARY:Out");
+    const todo = await statuses(
+      await dav("REPORT", "/dav/calendars/work1/", { body: query(undefined, undefined, "VTODO") }),
+    );
+    expect(Object.keys(todo)).toHaveLength(0);
+  });
+
+  it("returns exactly the events a multiget names, and 404s for the rest", async () => {
+    const t = await plant({ content: "One", project_id: "work1", due: { date: "2026-12-10" } });
+    const body = `<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><d:href>/dav/calendars/work1/${t.id}.ics</d:href><d:href>/dav/calendars/work1/nothing.ics</d:href></c:calendar-multiget>`;
+    const text = await (await dav("REPORT", "/dav/calendars/work1/", { body })).text();
+    expect(text).toContain("SUMMARY:One");
+    expect(text).toContain(
+      "<d:href>/dav/calendars/work1/nothing.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status>",
+    );
+  });
+});
+
+describe("CalDAV: writing back", () => {
+  it("moves a task when its event is dragged, keeping it floating and keeping its length", async () => {
+    const t = await plant({
+      content: "Dentist",
+      project_id: "work1",
+      due: { date: "2026-12-03T10:00:00", string: "3 Dec 10am" },
+      duration: { amount: 60, unit: "minute" },
+      labels: ["health"],
+    });
+    const before = await dav("GET", `/dav/calendars/work1/${t.id}.ics`);
+    const etag = before.headers.get("ETag")!;
+    const ctag = (
+      await statuses(
+        await dav("PROPFIND", "/dav/calendars/work1/", { body: PROPS, headers: { Depth: "0" } }),
+      )
+    )["/dav/calendars/work1/"]!["getctag"];
+    const ics = (await before.text())
+      .replace("DTSTART:20261202T230000Z", "DTSTART;TZID=Australia/Melbourne:20261203T140000")
+      .replace("DTEND:20261203T000000Z", "DTEND;TZID=Australia/Melbourne:20261203T150000")
+      .replace("SUMMARY:Dentist", "SUMMARY:Dentist (moved)");
+    const put = await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, {
+      body: ics,
+      headers: { "If-Match": etag },
+    });
+    expect(put.status).toBe(204);
+    const after = await stored(t.id);
+    expect(after.content).toBe("Dentist (moved)");
+    expect(after.due.date).toBe("2026-12-03T14:00:00");
+    expect(after.due.timezone).toBeNull();
+    expect(after.duration).toEqual({ amount: 60, unit: "minute" });
+    expect(after.labels).toEqual(["health"]);
+    const ctag2 = (
+      await statuses(
+        await dav("PROPFIND", "/dav/calendars/work1/", { body: PROPS, headers: { Depth: "0" } }),
+      )
+    )["/dav/calendars/work1/"]!["getctag"];
+    expect(ctag2).not.toBe(ctag);
+  });
+
+  it("moves one occurrence of a repeating task and keeps its rule", async () => {
+    const t = await plant({
+      content: "Stand-up",
+      project_id: "work1",
+      due: { date: "2026-12-04T09:00:00", string: "every week at 9am", is_recurring: true },
+    });
+    const ics = (await (await dav("GET", `/dav/calendars/work1/${t.id}.ics`)).text())
+      .replace("DTSTART:20261203T220000Z", "DTSTART:20261203T230000Z")
+      .replace("DTEND:20261203T223000Z", "DTEND:20261203T233000Z");
+    expect((await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, { body: ics })).status).toBe(204);
+    const after = await stored(t.id);
+    expect(after.due).toMatchObject({
+      date: "2026-12-04T10:00:00",
+      string: "every week at 9am",
+      is_recurring: true,
+    });
+    expect(after.duration).toBeNull();
+  });
+
+  it("refuses an edit made against an older version of the task", async () => {
+    const t = await plant({ content: "A", project_id: "work1", due: { date: "2026-12-10" } });
+    const r = await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, {
+      body: event(["DTSTART;VALUE=DATE:20261211", "SUMMARY:B"], `todoist-${t.id}@mcp-todoist`),
+      headers: { "If-Match": '"stale"' },
+    });
+    expect(r.status).toBe(412);
+    expect((await stored(t.id)).content).toBe("A");
+  });
+
+  it("makes a task from an event made in the app, under the app's own name and UID", async () => {
+    const r = await dav("PUT", "/dav/calendars/work1/ABC-123.ics", {
+      body: event(
+        [
+          "DTSTART;TZID=Australia/Melbourne:20261205T090000",
+          "DTEND;TZID=Australia/Melbourne:20261205T103000",
+          "SUMMARY:Coffee with Sam",
+          "CATEGORIES:social",
+        ],
+        "ABC-123",
+      ),
+      headers: { "If-None-Match": "*" },
+    });
+    expect(r.status).toBe(201);
+    const back = await dav("GET", "/dav/calendars/work1/ABC-123.ics");
+    expect(back.status).toBe(200);
+    const text = await back.text();
+    expect(text).toContain("UID:ABC-123");
+    const id = /X-TODOIST-ID:(\w+)/.exec(text)![1]!;
+    const task = await stored(id);
+    expect(task).toMatchObject({
+      content: "Coffee with Sam",
+      project_id: "work1",
+      labels: ["social"],
+      duration: { amount: 90, unit: "minute" },
+    });
+    expect(task.due.date).toBe("2026-12-05T09:00:00");
+    // A second PUT of the same new event (an app retrying) does not make a second task.
+    const again = await dav("PUT", "/dav/calendars/work1/ABC-123.ics", {
+      body: event(
+        ["DTSTART;TZID=Australia/Melbourne:20261205T090000", "SUMMARY:Coffee with Sam"],
+        "ABC-123",
+      ),
+      headers: { "If-None-Match": "*" },
+    });
+    expect(again.status).toBe(412);
+  });
+
+  it("refuses a repeating event Todoist could not hold, rather than dropping its rule", async () => {
+    const r = await dav("PUT", "/dav/calendars/work1/rep.ics", {
+      body: event(["DTSTART:20261205T090000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:Gym"], "rep"),
+    });
+    expect(r.status).toBe(403);
+    expect(await r.text()).toContain("valid-calendar-data");
+    expect((await requests()).filter((q) => q.path.endsWith("/sync"))).toHaveLength(0);
+  });
+
+  it("deleting an event clears the task's date and keeps the task", async () => {
+    const t = await plant({ content: "Maybe", project_id: "work1", due: { date: "2026-12-10" } });
+    expect((await dav("DELETE", `/dav/calendars/work1/${t.id}.ics`)).status).toBe(204);
+    const after = await stored(t.id);
+    expect(after.due).toBeNull();
+    expect(after.checked).toBe(false);
+    expect(after.is_deleted).toBe(false);
+  });
+
+  it("deleting one occurrence of a repeating task moves it on to the next", async () => {
+    const t = await plant({
+      content: "Bins",
+      project_id: "work1",
+      due: { date: "2026-12-04", string: "every week", is_recurring: true },
+    });
+    expect((await dav("DELETE", `/dav/calendars/work1/${t.id}.ics`)).status).toBe(204);
+    expect((await stored(t.id)).due).toMatchObject({ date: "2026-12-11", is_recurring: true });
+  });
+
+  it("moving an event by copy-then-delete moves the task, not duplicates or unschedules it", async () => {
+    const t = await plant({ content: "Report", project_id: "work1", due: { date: "2026-12-10" } });
+    const ics = await (await dav("GET", `/dav/calendars/work1/${t.id}.ics`)).text();
+    expect(
+      (
+        await dav("PUT", `/dav/calendars/inbox1/${t.id}.ics`, {
+          body: ics,
+          headers: { "If-None-Match": "*" },
+        })
+      ).status,
+    ).toBe(201);
+    expect((await dav("DELETE", `/dav/calendars/work1/${t.id}.ics`)).status).toBe(204);
+    const after = await stored(t.id);
+    expect(after.project_id).toBe("inbox1");
+    expect(after.due.date).toBe("2026-12-10");
+    expect((await requests()).some((q) => q.body.includes("item_add"))).toBe(false);
+  });
+
+  it("MOVE carries a task to another project", async () => {
+    const t = await plant({ content: "Report", project_id: "work1", due: { date: "2026-12-10" } });
+    const r = await dav("MOVE", `/dav/calendars/work1/${t.id}.ics`, {
+      headers: { Destination: `${HOST}/dav/calendars/inbox1/${t.id}.ics` },
+    });
+    expect(r.status).toBe(201);
+    expect((await stored(t.id)).project_id).toBe("inbox1");
+    expect((await dav("GET", `/dav/calendars/inbox1/${t.id}.ics`)).status).toBe(200);
+  });
+
+  it("says no to renaming or recolouring a calendar, and to making one", async () => {
+    const r = await dav("PROPPATCH", "/dav/calendars/work1/", {
+      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>#ff0000</a:calendar-color></d:prop></d:set></d:propertyupdate>`,
+    });
+    expect(r.status).toBe(207);
+    expect(await r.text()).toContain("403 Forbidden");
+    // Workers cannot build a MKCALENDAR request; MKCOL takes the same path.
+    expect((await dav("MKCOL", "/dav/calendars/new/")).status).toBe(403);
+  });
+});
+
+describe("MCP tools", () => {
+  it("lists calendars and events in Todoist's time zone", async () => {
+    await plant({
+      content: "Dentist",
+      project_id: "work1",
+      due: { date: "2026-12-03T10:00:00", string: "3 Dec 10am" },
+      duration: { amount: 60, unit: "minute" },
+    });
+    const cals = await ok("todoist_list_calendars");
+    expect(cals["timezone"]).toBe("Australia/Melbourne");
+    expect(cals["calendars"].map((c: Json) => c.name)).toEqual(["Inbox", "Work"]);
+    const evs = (await ok("todoist_list_events", { from: "2026-12-01", to: "2026-12-31" }))[
+      "events"
+    ];
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({
+      title: "Dentist",
+      start: "2026-12-03T10:00:00+11:00",
+      end: "2026-12-03T11:00:00+11:00",
+      calendar: "Work",
+      all_day: false,
+    });
+  });
+
+  it("creates, reschedules (keeping length), moves and unschedules, all confirmed", async () => {
+    const unconfirmed = await call("todoist_create_event", { title: "X", start: "2026-12-05" });
+    expect(unconfirmed.isError).toBe(true);
+    const made = (
+      await ok("todoist_create_event", {
+        title: "Workshop",
+        start: "2026-12-05T13:00",
+        end: "2026-12-05T15:00",
+        calendar: "work",
+        ...yes,
+      })
+    )["created"];
+    expect(made).toMatchObject({
+      start: "2026-12-05T13:00:00+11:00",
+      end: "2026-12-05T15:00:00+11:00",
+      calendar: "Work",
+    });
+    const moved = (
+      await ok("todoist_update_event", { id: made.id, start: "2026-12-06T09:00", ...yes })
+    )["updated"];
+    expect(moved).toMatchObject({
+      start: "2026-12-06T09:00:00+11:00",
+      end: "2026-12-06T11:00:00+11:00",
+    });
+    expect((await ok("todoist_move_event", { id: made.id, calendar: "Inbox", ...yes }))["to"]).toBe(
+      "Inbox",
+    );
+    expect((await ok("todoist_delete_event", { id: made.id, ...yes }))["done"]).toBe("unscheduled");
+    expect((await stored(made.id)).due).toBeNull();
+  });
+
+  it("makes an all-day event whose end is its last day", async () => {
+    const made = (
+      await ok("todoist_create_event", {
+        title: "Leave",
+        start: "2026-12-21",
+        end: "2026-12-23",
+        ...yes,
+      })
+    )["created"];
+    expect(made).toMatchObject({
+      all_day: true,
+      start: "2026-12-21",
+      end: "2026-12-23",
+      calendar: "Inbox",
+    });
+    expect((await stored(made.id)).duration).toEqual({ amount: 3, unit: "day" });
+  });
+
+  it("says what is missing without a token, and status never shows one", async () => {
+    const r = await call("todoist_list_calendars", {}, {});
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain("X-Auth-Token");
+    const s = await ok("todoist_status");
+    expect(s["account"]).toBe("me@example.com");
+    expect(JSON.stringify(s)).not.toContain(TOKEN);
+  });
+});

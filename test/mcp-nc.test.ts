@@ -417,7 +417,7 @@ describe("events", () => {
     });
     const ics = await stored("work", made["uid"]);
     expect(ics).toContain(`DTSTART;TZID=${TZ}:20261120T100000`);
-    expect(ics).toContain("SUMMARY:Planning\; budget\\, roster");
+    expect(ics).toContain("SUMMARY:Planning\\; budget\\, roster");
     const [listed] = await list({ calendar: "work", query: "roster" });
     expect(listed).toMatchObject({
       uid: made["uid"],
