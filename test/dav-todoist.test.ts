@@ -409,12 +409,67 @@ describe("CalDAV: writing back", () => {
     expect((await dav("GET", `/dav/calendars/inbox1/${t.id}.ics`)).status).toBe(200);
   });
 
-  it("says no to renaming or recolouring a calendar, and to making one", async () => {
-    const r = await dav("PROPPATCH", "/dav/calendars/work1/", {
-      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>#ff0000</a:calendar-color></d:prop></d:set></d:propertyupdate>`,
+  it("recolours and renames a project when its calendar is", async () => {
+    const patch = (path: string, props: string, verb = "set") =>
+      dav("PROPPATCH", path, {
+        body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:${verb}><d:prop>${props}</d:prop></d:${verb}></d:propertyupdate>`,
+      });
+    const project = async (id: string) => {
+      const all = await statuses(
+        await dav("PROPFIND", "/dav/calendars/", { body: PROPS, headers: { Depth: "1" } }),
+      );
+      return all[`/dav/calendars/${id}/`]!;
+    };
+    // Apple sends its colour with an alpha byte; a red picked in the app lands on Todoist's red.
+    const r = await patch(
+      "/dav/calendars/work1/",
+      "<a:calendar-color>#E0453AFF</a:calendar-color><d:displayname>Paid work</d:displayname>",
+    );
+    expect(await r.text()).toContain("200 OK");
+    // Todoist holds the nearest of its own colours; the calendar keeps showing what was picked.
+    expect(await project("work1")).toMatchObject({
+      displayname: "Paid work",
+      "calendar-color": "#E0453AFF",
     });
-    expect(r.status).toBe(207);
-    expect(await r.text()).toContain("403 Forbidden");
+    const synced = (await requests()).filter((q) => q.path.endsWith("/sync"));
+    const sent = new URLSearchParams(synced.at(-1)!.body).get("commands")!;
+    expect(JSON.parse(sent)[0]).toMatchObject({
+      type: "project_update",
+      args: { id: "work1", name: "Paid work", color: "red" },
+    });
+  });
+
+  it("shows Todoist's colour again once the project is recoloured in Todoist", async () => {
+    await dav("PROPPATCH", "/dav/calendars/work1/", {
+      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>#E0453AFF</a:calendar-color></d:prop></d:set></d:propertyupdate>`,
+    });
+    // Someone picks green for the project in Todoist itself.
+    await fetch(`${base}/__mock/project/work1`, {
+      method: "POST",
+      body: JSON.stringify({ color: "green" }),
+    });
+    const all = await statuses(
+      await dav("PROPFIND", "/dav/calendars/", { body: PROPS, headers: { Depth: "1" } }),
+    );
+    expect(all["/dav/calendars/work1/"]!["calendar-color"]).toBe("#369307");
+  });
+
+  it("changes nothing when any part of a calendar change is refused", async () => {
+    const before = (await requests()).length;
+    // The Inbox keeps its name, so the colour sent with the new name is not applied either.
+    const r = await dav("PROPPATCH", "/dav/calendars/inbox1/", {
+      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>#ff0000</a:calendar-color><d:displayname>Stuff</d:displayname></d:prop></d:set></d:propertyupdate>`,
+    });
+    const text = await r.text();
+    expect(text).toContain("<d:displayname/></d:prop><d:status>HTTP/1.1 403 Forbidden");
+    expect(text).toContain("<a:calendar-color/></d:prop><d:status>HTTP/1.1 424 Failed Dependency");
+    const after = await requests();
+    expect(after.slice(before).some((q) => q.path.endsWith("/sync"))).toBe(false);
+    // A colour that is not a colour, and a property removed, are refused too.
+    const bad = await dav("PROPPATCH", "/dav/calendars/work1/", {
+      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>purple</a:calendar-color></d:prop></d:set></d:propertyupdate>`,
+    });
+    expect(await bad.text()).toContain("403 Forbidden");
     // Workers cannot build a MKCALENDAR request; MKCOL takes the same path.
     expect((await dav("MKCOL", "/dav/calendars/new/")).status).toBe(403);
   });

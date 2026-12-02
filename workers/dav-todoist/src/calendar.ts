@@ -3,10 +3,14 @@
  * the few things a calendar app can do to them.
  */
 import { addCommand, spanOf, updateCommand, type Change, type Span } from "./model";
-import { client, TodoistError, type Client, type Project, type Task, type User } from "./todoist";
+import { client, colourOf, TodoistError } from "./todoist";
+import type { Client, Project, Task, User } from "./todoist";
 
 export type How = "unschedule" | "complete" | "delete";
 export const HOWS: readonly How[] = ["unschedule", "complete", "delete"];
+
+/** A colour picked in a calendar app, and the Todoist colour it was snapped to. */
+export type Colour = { exact: string; todoist: string };
 
 /** The file name and UID an event goes by. A calendar app's own, if it made the event. */
 export type Names = { file: string; uid: string };
@@ -31,6 +35,9 @@ export const open = async (token: string, env: Env, zone?: string) => {
   let projects: Promise<Project[]> | undefined;
   let tasks: Promise<Task[]> | undefined;
   let kept: Promise<Map<string, Names>> | undefined;
+  /** One KV read per project per request, at most. Not a listing: a listing can lag a write. */
+  const colours = new Map<string, Promise<Colour | null>>();
+  const colourKey = (projectId: string) => `colour:${user.id}:${projectId}`;
 
   const self = {
     api,
@@ -81,6 +88,25 @@ export const open = async (token: string, env: Env, zone?: string) => {
       if (JSON.stringify(names).length > 1000) return;
       await kv.put(key(id), "", { metadata: names });
       (await self.kept()).set(id, names);
+    },
+    /**
+     * The colour a calendar shows: the one picked in a calendar app, kept in KV with the Todoist
+     * colour it was snapped to, for as long as the project still has that Todoist colour. Once
+     * the colour is changed in Todoist, Todoist's wins and the kept one is forgotten.
+     */
+    async colourOf(project: Project) {
+      if (!kv) return colourOf(project.color);
+      let read = colours.get(project.id);
+      if (!read) colours.set(project.id, (read = kv.get<Colour>(colourKey(project.id), "json")));
+      const kept = await read;
+      return kept && kept.todoist === project.color ? kept.exact : colourOf(project.color);
+    },
+    /** Keeps the exact colour an app asked for, with the Todoist colour it was snapped to. */
+    async recolour(project: Project, exact: string, todoist: string) {
+      if (!kv) return;
+      const colour: Colour = { exact, todoist };
+      await kv.put(colourKey(project.id), JSON.stringify(colour));
+      colours.set(project.id, Promise.resolve(colour));
     },
     /** The task a file name stands for, if any: an app's own name from KV, else ours by shape. */
     async idForFile(file: string) {
