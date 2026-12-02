@@ -426,12 +426,32 @@ describe("CalDAV: writing back", () => {
       "<a:calendar-color>#E0453AFF</a:calendar-color><d:displayname>Paid work</d:displayname>",
     );
     expect(await r.text()).toContain("200 OK");
+    // Todoist holds the nearest of its own colours; the calendar keeps showing what was picked.
     expect(await project("work1")).toMatchObject({
       displayname: "Paid work",
-      "calendar-color": "#dc4c3e",
+      "calendar-color": "#E0453AFF",
     });
     const synced = (await requests()).filter((q) => q.path.endsWith("/sync"));
-    expect(decodeURIComponent(synced.at(-1)!.body)).toContain('"type":"project_update"');
+    const sent = new URLSearchParams(synced.at(-1)!.body).get("commands")!;
+    expect(JSON.parse(sent)[0]).toMatchObject({
+      type: "project_update",
+      args: { id: "work1", name: "Paid work", color: "red" },
+    });
+  });
+
+  it("shows Todoist's colour again once the project is recoloured in Todoist", async () => {
+    await dav("PROPPATCH", "/dav/calendars/work1/", {
+      body: `<d:propertyupdate xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/"><d:set><d:prop><a:calendar-color>#E0453AFF</a:calendar-color></d:prop></d:set></d:propertyupdate>`,
+    });
+    // Someone picks green for the project in Todoist itself.
+    await fetch(`${base}/__mock/project/work1`, {
+      method: "POST",
+      body: JSON.stringify({ color: "green" }),
+    });
+    const all = await statuses(
+      await dav("PROPFIND", "/dav/calendars/", { body: PROPS, headers: { Depth: "1" } }),
+    );
+    expect(all["/dav/calendars/work1/"]!["calendar-color"]).toBe("#369307");
   });
 
   it("changes nothing when any part of a calendar change is refused", async () => {
