@@ -123,8 +123,8 @@ const fetcher = (env: Env) => env.FETCH as unknown as FetchRpc;
 
 /**
  * Cloudflare's own fetch first, which is free. Only when APH's firewall refuses it does the same
- * request go through mcp-fetch's smart route (Apify's Unblocker, billed per request). Every call
- * here only reads, so the smart route may repeat it.
+ * request go through mcp-fetch's unblocker-proxy route (Apify's Unblocker, billed per request), the
+ * one paid route that sends a POST. Every call here only reads, so the Unblocker may repeat it.
  */
 const netFor =
   (env: Env): Net =>
@@ -136,7 +136,7 @@ const netFor =
       method: init.method,
       ...(init.body !== undefined && { body: init.body }),
       headers: headersFor(init.body),
-      via: ["smart"],
+      via: ["unblocker-proxy"],
       idempotent: true,
     });
   };
