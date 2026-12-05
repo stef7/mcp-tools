@@ -1,10 +1,10 @@
 /**
  * core/egress.ts: which route answers, and what the ones before it are recorded as saying. The
- * tunnel and the site (the fallback) are stand-ins; the smart route's own behaviour is in
- * proxy.test.ts, so here it is either unconfigured or a proxy that cannot be reached.
+ * tunnel, the site (the fallback) and the two Actors are stand-ins; the Unblocker's own behaviour
+ * is in proxy.test.ts, so here it is either unconfigured or a proxy that cannot be reached.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { egress, resetTunnel } from "../core/egress";
+import { EPCTEX_URL, SHELVICK_URL, egress, resetTunnel } from "../core/egress";
 
 const URL_ = "https://example.org/page";
 const page = (body: string, status = 200, headers: Record<string, string> = {}) =>
@@ -422,7 +422,7 @@ describe("via", () => {
 
   it("refuses a name it does not know rather than skipping it", async () => {
     await expect(egress({}, URL_, { via: ["tunel"], fetch: site().get })).rejects.toThrow(
-      "Unknown route tunel; use smart, tunnel, browser.",
+      "Unknown route tunel; use plain, epctex, shelvick, unblocker-proxy, smart, tunnel, browser.",
     );
   });
 
@@ -448,5 +448,180 @@ describe("via", () => {
       fetch: site().get,
     });
     expect(got.via).toBe("browser");
+  });
+});
+
+// ─── plain and the Actors ─────────────────────────────────────────────────────────────────────
+
+type Call = { url: string; body?: unknown };
+/**
+ * One fetch for the site, epctex, shelvick and shelvick's signed link, answering by URL. `site`
+ * answers the plain fetch; the others answer as each service does.
+ */
+const world = (o: {
+  site?: () => Response;
+  epctex?: (js: boolean) => Response;
+  shelvick?: () => Response;
+  stored?: () => Response;
+}) => {
+  const calls: Call[] = [];
+  const get = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    calls.push({ url, body });
+    if (url === EPCTEX_URL) return o.epctex!(Boolean(body?.js_render));
+    if (url.startsWith(SHELVICK_URL)) return o.shelvick!();
+    if (url.startsWith("https://api.apify.com/v2/key-value-stores/")) return o.stored!();
+    return o.site!();
+  }) as typeof fetch;
+  return { calls, get, hosts: () => calls.map((c) => c.url.split("?")[0]) };
+};
+const epctexSays = (status: number, raw = `site said ${status}`, type = "text/html") =>
+  Response.json({
+    status: 200,
+    data: { fetch: { httpStatusCode: status, contentType: type }, raw },
+  });
+const shelvickGot = (status = 200) =>
+  Response.json([
+    {
+      status: "success",
+      response_status: status,
+      outputs: {
+        html: "https://api.apify.com/v2/key-value-stores/k/records/html-0.html?signature=s",
+      },
+    },
+  ]);
+const TOKEN = { APIFY_TOKEN: "t" };
+
+describe("plain, named", () => {
+  it("answers on its own when the site lets it in, and is not asked twice", async () => {
+    const w = world({ site: () => page("hello") });
+    const r = await egress({}, URL_, { via: "plain", fetch: w.get });
+    expect(r.via).toBe("plain");
+    expect(await r.response.text()).toBe("hello");
+    expect(w.calls).toHaveLength(1);
+  });
+
+  it("blocked, hands over to the next route, and the fallback is not run again", async () => {
+    const w = world({ site: () => page("no", 403), epctex: () => epctexSays(200, "page") });
+    const r = await egress(TOKEN, URL_, { via: "plain,epctex", fetch: w.get });
+    expect(r.via).toBe("epctex");
+    expect(r.skipped).toEqual(["plain: blocked (HTTP 403)"]);
+    expect(w.hosts()).toEqual([URL_, EPCTEX_URL]);
+  });
+
+  it("blocked everywhere: plain's own blocked answer comes back, without a second plain fetch", async () => {
+    const w = world({ site: () => page("no", 403), epctex: () => epctexSays(403) });
+    const r = await egress(TOKEN, URL_, { via: "plain,epctex", fetch: w.get });
+    expect(r.via).toBe("epctex");
+    expect(r.response.status).toBe(403);
+    expect(w.hosts().filter((h) => h === URL_)).toHaveLength(1);
+  });
+});
+
+describe("epctex", () => {
+  it("tries without a browser first, and returns the site's page and status", async () => {
+    const w = world({ epctex: () => epctexSays(200, "<p>hi</p>") });
+    const r = await egress(TOKEN, URL_, { via: "epctex", fetch: w.get });
+    expect(r.via).toBe("epctex");
+    expect(await r.response.text()).toBe("<p>hi</p>");
+    expect(r.response.headers.get("content-type")).toBe("text/html");
+    expect(w.calls[0]!.body).toEqual({ url: URL_, formats: ["raw"], js_render: false });
+  });
+
+  it("blocked without a browser, tries again with one", async () => {
+    const w = world({ epctex: (js) => (js ? epctexSays(200, "rendered") : epctexSays(403)) });
+    const r = await egress(TOKEN, URL_, { via: "epctex", fetch: w.get });
+    expect(await r.response.text()).toBe("rendered");
+    expect(r.skipped).toEqual(["epctex: blocked (HTTP 403) without a browser; tried with one"]);
+    expect(w.calls.map((c) => (c.body as { js_render: boolean }).js_render)).toEqual([false, true]);
+  });
+
+  it("passes a 404 straight back: the site speaking, so no browser is bought", async () => {
+    const w = world({ epctex: () => epctexSays(404) });
+    const r = await egress(TOKEN, URL_, { via: "epctex", fetch: w.get });
+    expect(r.response.status).toBe(404);
+    expect(w.calls).toHaveLength(1);
+  });
+
+  it("moves on when the Actor itself refuses, saying why", async () => {
+    const w = world({
+      epctex: () => new Response("insufficient credit", { status: 402 }),
+      site: () => page("fallback"),
+    });
+    const r = await egress(TOKEN, URL_, { via: "epctex", fetch: w.get });
+    expect(r.via).toBe("fallback");
+    expect(r.skipped).toEqual(["epctex: HTTP 402 insufficient credit"]);
+  });
+
+  it("leaves a file that is not text to the next route", async () => {
+    const w = world({
+      epctex: () => epctexSays(200, "%PDF", "application/pdf"),
+      site: () => page("x"),
+    });
+    const r = await egress(TOKEN, URL_, { via: "epctex", fetch: w.get });
+    expect(r.skipped).toEqual(["epctex: application/pdf is not text"]);
+  });
+
+  it("is skipped without APIFY_TOKEN, and for anything but GET", async () => {
+    const w = world({ site: () => page("x") });
+    expect((await egress({}, URL_, { via: "epctex", fetch: w.get })).skipped).toEqual([
+      "epctex: no APIFY_TOKEN",
+    ]);
+    const post = await egress(TOKEN, URL_, { via: "epctex", method: "POST", fetch: w.get });
+    expect(post.skipped).toEqual(["epctex: only fetches pages, not POST"]);
+  });
+});
+
+describe("shelvick", () => {
+  it("runs the Actor with a charge cap, then downloads the page from the signed link", async () => {
+    const w = world({
+      shelvick: () => shelvickGot(200),
+      stored: () => page("<h1>Act</h1>", 200, { "content-type": "text/html" }),
+    });
+    const r = await egress(TOKEN, URL_, {
+      via: "shelvick",
+      fetch: w.get,
+      headers: { Accept: "text/html", Cookie: "x" },
+    });
+    expect(r.via).toBe("shelvick");
+    expect(await r.response.text()).toBe("<h1>Act</h1>");
+    expect(w.calls[0]!.url).toContain("maxTotalChargeUsd=0.07");
+    // Only the headers the Actor accepts go along; a cookie would make it refuse the run.
+    expect((w.calls[0]!.body as { urls: unknown[] }).urls).toEqual([
+      { url: URL_, headers: { Accept: "text/html" } },
+    ]);
+  });
+
+  it("carries the site's own status, so a block is still seen as one", async () => {
+    const w = world({
+      shelvick: () => shelvickGot(403),
+      stored: () => page("blocked"),
+      site: () => page("fb"),
+    });
+    const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get });
+    expect(r.via).toBe("fallback");
+    expect(r.skipped).toEqual(["shelvick: blocked (HTTP 403)"]);
+  });
+
+  it("moves on when the run could not get the page, with the Actor's reason", async () => {
+    const w = world({
+      shelvick: () => Response.json([{ status: "failed", error: "stealth tier disabled" }]),
+      site: () => page("fb"),
+    });
+    const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get });
+    expect(r.skipped).toEqual(["shelvick: failed: stealth tier disabled"]);
+  });
+});
+
+describe("unblocker-proxy", () => {
+  it("is the Unblocker under its own name, and says so in what it skips", async () => {
+    const { get } = site();
+    const r = await egress(unreachable, URL_, {
+      via: "unblocker-proxy",
+      fetch: get,
+      connect: noSocket,
+    });
+    expect(r.skipped).toEqual([NO_PROXY.replace(/^smart/, "unblocker-proxy")]);
   });
 });
