@@ -425,6 +425,17 @@ export const SHELVICK_URL =
 const SHELVICK_BUDGET_MS = 40_000;
 const SHELVICK_TIMEOUT_MS = 48_000;
 
+/**
+ * The type to hand on for the page. Apify's store serves the page as text/plain, which would keep
+ * it from being read as HTML (no `select`, no tags stripped), so a body that starts like a web page
+ * is called one. Anything else keeps the store's type.
+ */
+const storedType = (headers: Headers, text: string) => {
+  const type = headers.get("content-type") ?? undefined;
+  if (type && !/^text\/plain\b/i.test(type)) return type;
+  return /^\s*(<!doctype html|<html[\s>])/i.test(text) ? "text/html; charset=utf-8" : type;
+};
+
 type ShelvickItem = {
   status?: string;
   response_status?: number;
@@ -474,11 +485,8 @@ const viaShelvick = async (token: string, url: string, get: typeof fetch) => {
     await page.body?.cancel();
     throw new Pass(`shelvick: the page could not be downloaded from the run (HTTP ${page.status})`);
   }
-  return rebuilt(
-    page.body,
-    item.response_status ?? 200,
-    page.headers.get("content-type") ?? undefined,
-  );
+  const text = await page.text();
+  return rebuilt(text, item.response_status ?? 200, storedType(page.headers, text));
 };
 
 // ─── the cascade ──────────────────────────────────────────────────────────────────────────────
