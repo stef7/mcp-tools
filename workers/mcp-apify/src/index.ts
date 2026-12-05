@@ -200,8 +200,63 @@ export const byActor = (runs: Run[]): ActorSpend[] => {
   return [...acc.values()].sort((a, b) => b.usd - a.usd || b.runs - a.runs);
 };
 
-export const formatByActor = (rows: ActorSpend[], names: Record<string, string>, since: string) => {
-  if (!rows.length) return `No runs since ${since}.`;
+/**
+ * What the account was billed from `from` (YYYY-MM-DD) to today, from the daily figures of every
+ * usage cycle the window touches. Null when a cycle cannot be read, rather than a partial sum.
+ */
+export const billedSince = async (
+  read: (path: string) => Promise<unknown>,
+  from: string,
+  now = Date.now(),
+): Promise<number | null> => {
+  const cutoff = Date.parse(`${from}T00:00:00.000Z`);
+  let date = from;
+  let usd = 0;
+  // A 30-day window touches two cycles; five is a ceiling, not an expectation.
+  for (let i = 0; i < 5; i++) {
+    const body = (await read(`/users/me/usage/monthly?date=${date}`).catch(
+      () => null,
+    )) as UsageBody | null;
+    const end = Date.parse(body?.data?.usageCycle?.endAt ?? "");
+    if (!body?.data || isNaN(end)) return null;
+    for (const d of body.data.dailyServiceUsages ?? [])
+      if (Date.parse(d.date ?? "") >= cutoff) usd += d.totalUsageCreditsUsd ?? 0;
+    if (end >= now) return usd;
+    date = new Date(end + 1).toISOString().slice(0, 10);
+  }
+  return null;
+};
+
+/** Below this, a difference between runs and the bill is rounding, not spend worth naming. */
+const NOISE_USD = 0.05;
+
+/**
+ * Multi-tenant Server Actors (Apify, 16 November 2026) charge per event but run in their
+ * developer's account, so no run of theirs is ever listed here. Proxy used from outside Apify,
+ * storage and data transfer are billed to the account with no run either. So the run total is set
+ * against the bill for the same days, and the difference said out loud.
+ */
+const notFromRuns = (runsUsd: number, billed: number | undefined) => {
+  if (billed === undefined) return [];
+  const gap = billed - runsUsd;
+  const lines = ["", `Billed to the account over the same days: ${money(billed)}.`];
+  if (gap < NOISE_USD) return lines;
+  lines.push(
+    `About ${money(gap)} of that is not from your own runs: pay-per-event Server Actors (they ` +
+      "run in their developer's account, so no run appears here), Apify Proxy used outside a " +
+      "run (such as a fetch through the Unblocker), storage and data transfer. apify_usage " +
+      "breaks the cycle down by service.",
+  );
+  return lines;
+};
+
+export const formatByActor = (
+  rows: ActorSpend[],
+  names: Record<string, string>,
+  since: string,
+  billed?: number,
+) => {
+  if (!rows.length) return [`No runs since ${since}.`, ...notFromRuns(0, billed)].join("\n");
   const total = rows.reduce((n, r) => n + r.usd, 0);
   const wasted = rows.reduce((n, r) => n + r.wastedUsd, 0);
   const body = rows.map((r) => {
@@ -217,6 +272,7 @@ export const formatByActor = (rows: ActorSpend[], names: Record<string, string>,
     "",
     ...body,
     ...foot,
+    ...notFromRuns(total, billed),
   ].join("\n");
 };
 
@@ -272,7 +328,9 @@ export default mcpWorker({
         "Which Actor is costing you, over a window of runs — the breakdown the billing page " +
         "does not give you. Sums each run's own cost by Actor, biggest first, and separates " +
         "out what was spent on runs that failed, timed out or were aborted, which is pure " +
-        "waste. Use it to decide what is worth rebuilding.",
+        "waste. Also sets the run total against what the account was billed over the same " +
+        "days: Server Actors, proxy and storage cost money without a run, so they show only " +
+        "as that difference. Use it to decide what is worth rebuilding.",
       input: {
         type: "object",
         properties: {
@@ -317,7 +375,8 @@ export default mcpWorker({
           const d = act?.data;
           if (d?.name) names[r.actId] = d.username ? `${d.username}/${d.name}` : d.name;
         }
-        return formatByActor(rows, names, from);
+        const billed = await billedSince((path) => get(env, path), from);
+        return formatByActor(rows, names, from, billed ?? undefined);
       },
     }),
 
