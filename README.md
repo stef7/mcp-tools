@@ -5,7 +5,7 @@ Cloudflare Workers that speak MCP, in one TypeScript repo.
 ```
 core/mcp.ts                  shared plumbing: HTTP MCP endpoint + RPC surface + tool typing
 core/web.ts                  what a worker touching the open web needs: stripHtml, a browser UA
-core/egress.ts               smart / tunnel / browser in the order you pick, then a plain fetch
+core/egress.ts               plain / epctex / shelvick / unblocker-proxy / tunnel / browser, in the order you pick
 core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONNECT + TLS)
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
@@ -192,17 +192,38 @@ AWS WAF's `x-amzn-waf-action: challenge` (sent as a 202) or `captcha` (a 405). O
 checked; the body is never read to decide. Any other answer, 404 included, is kept.
 
 After the named routes comes the **fallback**: the worker's own `fetch`, from a Cloudflare colo.
-It is free, always there and has no name, and its answer stands, whatever it is. Only if it cannot
-connect at all does the last blocked answer from a named route come back instead.
+It is free and always there, and its answer stands, whatever it is. Only if it cannot connect at
+all does the last blocked answer from a named route come back instead. Named as **plain**, the
+same fetch is a step of its own, in the order you put it, and is then not run again at the end.
 
-1. **smart** (the default) — Apify Proxy's `UNBLOCKER` group, through `core/proxy.ts`. It routes
+**epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
+Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
+It is asked without a browser ($0.00039 a page), and again with one ($0.00079) only when that
+first answer is a block. Failed requests are free, and it counts against none of our run limits.
+Its own answer is a 200 whatever the site said, so the site's status is read from inside it. Text
+only (a PDF goes on to the next route); sends none of the caller's headers.
+
+**shelvick** — [shelvick/smart-page-fetcher](https://apify.com/shelvick/smart-page-fetcher), an
+Apify Actor run synchronously in this account: plain HTTP, then a browser, then a stealth browser
+on residential IPs, charged only for the tier that got the page ($0.0005, $0.0024, $0.0095 plus
+$0.001 per 100 KB residential). It starts a run, so 5 to 30 seconds. Every run carries
+`maxTotalChargeUsd` 0.07, the least Apify will start it with, and a 35-second budget. The raw page
+comes from a signed link to the run's store. Sends Accept, Accept-Language, User-Agent and Referer
+only.
+
+Both need `APIFY_TOKEN` on `mcp-fetch` (Apify Console -> Settings -> API & Integrations), and both
+fetch pages only (GET). Their spend shows in `apify_spend_by_actor`: shelvick as runs, epctex in
+the billed total that has no run.
+
+1. **unblocker-proxy** (also still called **smart**, the default, until every caller has moved off
+   that name) — Apify Proxy's `UNBLOCKER` group, through `core/proxy.ts`. It routes
    each request to get the page, usually through a proxy, dealing with bot checks and CAPTCHAs
    itself, and picks the country; none is pinned, since Apify says that weakens it. A
    Worker's `fetch` cannot use an HTTP proxy, so this opens a TCP socket to `proxy.apify.com:8000`
    and sends `CONNECT`. Needs `APIFY_PROXY_PASSWORD` on `mcp-fetch` — the password on Apify
    Console -> Proxy, not an API token — and a paid Apify plan. Billed per successful request. Any
-   refusal (407, Apify's 590–599) moves on. Any error status (400 and up, 404 and 502 included) or
-   failure code from Apify is tried once more, and the second answer stands; `skipped` says so. A
+   refusal (407, Apify's 590–599) moves on. Each try waits 25 seconds at most. Any error status (400
+   and up, 404 and 502 included) or failure code from Apify is tried once more, and the second answer stands; `skipped` says so. A
    407 is not retried, nor is a failure with no status (TLS, a timeout). A retry may be billed as a
    second request.
 

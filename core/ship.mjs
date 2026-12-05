@@ -24,7 +24,7 @@
  *
  * Building needs only wrangler: no worker has npm dependencies of its own.
  *
- * It lives in core/ so that stef7/watchdog's vendored copy keeps both repos' pipelines the same.
+ * It lives in core/ so that a repo vendoring core/ runs the same pipeline.
  *
  * Env: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to read what is live (without them, every
  * worker counts as changed); WRANGLER to pin the wrangler run (otherwise the lockfile's version).
