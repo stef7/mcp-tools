@@ -5,7 +5,7 @@ Cloudflare Workers that speak MCP, in one TypeScript repo.
 ```
 core/mcp.ts                  shared plumbing: HTTP MCP endpoint + RPC surface + tool typing
 core/web.ts                  what a worker touching the open web needs: stripHtml, a browser UA
-core/egress.ts               plain / epctex / shelvick / unblocker-proxy / tunnel / browser, in the order you pick
+core/egress.ts               smart (plain, shelvick) / epctex / unblocker-proxy / tunnel / browser, in the order you pick
 core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONNECT + TLS)
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
@@ -196,27 +196,35 @@ It is free and always there, and its answer stands, whatever it is. Only if it c
 all does the last blocked answer from a named route come back instead. Named as **plain**, the
 same fetch is a step of its own, in the order you put it, and is then not run again at the end.
 
+**smart**, the default, stands for **plain** then **shelvick**: free when the site lets
+Cloudflare in, and a few tenths of a cent when it does not.
+
 **epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
 Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
 It is asked without a browser ($0.00039 a page), and again with one ($0.00079) only when that
 first answer is a block. Failed requests are free, and it counts against none of our run limits.
 Its own answer is a 200 whatever the site said, so the site's status is read from inside it. Text
-only (a PDF goes on to the next route); sends none of the caller's headers.
+only (a PDF goes on to the next route); sends none of the caller's headers. Its browser has taken
+seconds on one try and four minutes on the next, past its 30-second limit here, so it is not in
+smart.
 
 **shelvick** — [shelvick/smart-page-fetcher](https://apify.com/shelvick/smart-page-fetcher), an
 Apify Actor run synchronously in this account: plain HTTP, then a browser, then a stealth browser
 on residential IPs, charged only for the tier that got the page ($0.0005, $0.0024, $0.0095 plus
-$0.001 per 100 KB residential). It starts a run, so 5 to 30 seconds. Every run carries
-`maxTotalChargeUsd` 0.07, the least Apify will start it with, and a 35-second budget. The raw page
-comes from a signed link to the run's store. Sends Accept, Accept-Language, User-Agent and Referer
-only.
+$0.001 per 100 KB residential, and $0.0005 to start). It starts a run, so 5 to 40 seconds. Every
+run carries `maxTotalChargeUsd` 0.07, the least Apify will start it with, and a 40-second budget;
+with 35 a browser fetch that takes 28 never got started. The raw page comes from a signed link to
+the run's store. Sends none of the caller's headers: with a pinned User-Agent its browser tiers
+were refused where they otherwise got the page.
 
 Both need `APIFY_TOKEN` on `mcp-fetch` (Apify Console -> Settings -> API & Integrations), and both
-fetch pages only (GET). Their spend shows in `apify_spend_by_actor`: shelvick as runs, epctex in
+fetch pages only (GET). The token can be limited: account-level **Actors: Run** (Apify refuses a
+run of someone else's Actor on a per-Actor grant alone), access to default run storages, and
+full-permission Actors off. epctex, a Server Actor, also needs the permission mode at **Full
+access**; both Actors declare limited permissions, which Apify enforces whatever that mode says. Their spend shows in `apify_spend_by_actor`: shelvick as runs, epctex in
 the billed total that has no run.
 
-1. **unblocker-proxy** (also still called **smart**, the default, until every caller has moved off
-   that name) — Apify Proxy's `UNBLOCKER` group, through `core/proxy.ts`. It routes
+1. **unblocker-proxy** — the one paid route for a method other than GET. Apify Proxy's `UNBLOCKER` group, through `core/proxy.ts`. It routes
    each request to get the page, usually through a proxy, dealing with bot checks and CAPTCHAs
    itself, and picks the country; none is pinned, since Apify says that weakens it. A
    Worker's `fetch` cannot use an HTTP proxy, so this opens a TCP socket to `proxy.apify.com:8000`

@@ -444,15 +444,15 @@ const Tools = mcpWorker({
             description:
               "Routes to try, in order. The next is tried when one cannot connect or the site " +
               "answers 403, 429, 451 or 503 or with a challenge header; after the last, a plain " +
-              "fetch from Cloudflare is the fallback, and its answer stands. `plain`: that same " +
-              "fetch, as a step of its own. `epctex`: an Apify Server Actor, without then with a " +
-              "browser, $0.0004-0.0008 a page, free when it fails. `shelvick`: an Apify Actor " +
-              "that escalates to a stealth browser, $0.0005-0.01 a page, about 5-30 seconds. " +
-              "`unblocker-proxy` (also `smart`, for now): Apify's Unblocker proxy, $0.0015 a " +
-              "request. `tunnel`: an " +
-              "Australian home connection, only while that Mac is on. `browser`: the same " +
-              "Mac's browser (Brave), for challenge pages and sign-ins, only for domains the Mac " +
-              'allows. Default ["smart"].',
+              "fetch from Cloudflare is the fallback, and its answer stands. `smart` (the " +
+              "default): plain, then shelvick. `plain`: that same fetch, as a step of its own. " +
+              "`shelvick`: an Apify Actor that escalates to a browser and then a stealth browser, " +
+              "$0.001-0.01 a page, about 5-40 seconds. `epctex`: an Apify Server Actor, without " +
+              "then with a browser, $0.0004-0.0008 a page, free when it fails, though its browser " +
+              "can be slow. `unblocker-proxy`: Apify's Unblocker proxy, $0.0015 a request. " +
+              "`tunnel`: an Australian home connection, only while that Mac is on. `browser`: the " +
+              "same Mac's browser (Brave), for challenge pages and sign-ins, only for domains the " +
+              'Mac allows. Default ["smart"].',
           },
         },
       },
