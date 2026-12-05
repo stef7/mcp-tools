@@ -57,7 +57,7 @@ const site = () => {
   return { seen, get };
 };
 
-/** A smart route whose proxy cannot be reached at all. */
+/** An Unblocker whose proxy cannot be reached at all. */
 const unreachable = { APIFY_PROXY_PASSWORD: "secret" };
 const noSocket = (() => {
   throw new Error("proxy request failed, cannot connect to the specified address");
@@ -65,8 +65,9 @@ const noSocket = (() => {
 
 beforeEach(resetTunnel);
 
-const NO_SMART = "smart: no APIFY_PROXY_PASSWORD";
-const NO_PROXY = "smart: proxy request failed, cannot connect to the specified address";
+const NO_UNBLOCKER = "unblocker-proxy: no APIFY_PROXY_PASSWORD";
+const NO_PROXY = "unblocker-proxy: proxy request failed, cannot connect to the specified address";
+const UNBLOCKER = { via: ["unblocker-proxy"] } as const;
 
 /** The fallback, answering with this status. */
 const siteSays = (status: number) => {
@@ -84,22 +85,25 @@ const broken = (async () => {
 }) as unknown as typeof fetch;
 
 describe("by default", () => {
-  it("tries the smart route, then the fallback, and never the tunnel", async () => {
+  it("is smart: plain, and nothing else when the site lets it in", async () => {
     const t = tunnel(() => relayed("from home"));
-    const got = await egress({ TUNNEL: t, ...unreachable }, URL_, {
-      fetch: site().get,
-      connect: noSocket,
-    });
-    expect(got.via).toBe("fallback");
+    const s = site();
+    const got = await egress({ TUNNEL: t, APIFY_TOKEN: "t" }, URL_, { fetch: s.get });
+    expect(got.via).toBe("plain");
     expect(await got.response.text()).toBe("from cloudflare");
-    expect(got.skipped).toEqual([NO_PROXY]);
+    expect(got.skipped).toEqual([]);
+    expect(s.seen).toEqual([URL_]);
     expect(t.seen).toEqual([]);
   });
 
-  it("goes straight to the fallback without APIFY_PROXY_PASSWORD", async () => {
-    const got = await egress({}, URL_, { fetch: site().get });
-    expect(got.via).toBe("fallback");
-    expect(got.skipped).toEqual([NO_SMART]);
+  it("blocked, without APIFY_TOKEN: plain's own answer stands, fetched once", async () => {
+    const s = siteSays(403);
+    const got = await egress({}, URL_, { fetch: s.get });
+    expect(got.via).toBe("plain");
+    expect(got.response.status).toBe(403);
+    // The answer that stands is not listed as skipped.
+    expect(got.skipped).toEqual(["shelvick: no APIFY_TOKEN"]);
+    expect(s.seen).toHaveLength(1);
   });
 });
 
@@ -108,6 +112,7 @@ describe("the fallback", () => {
     "stands, whatever it answers (HTTP %i)",
     async (status) => {
       const got = await egress(unreachable, URL_, {
+        ...UNBLOCKER,
         fetch: siteSays(status).get,
         connect: noSocket,
       });
@@ -145,7 +150,9 @@ describe("the fallback", () => {
   });
 
   it("cannot connect, and nothing else answered: an error naming every route", async () => {
-    await expect(egress(unreachable, URL_, { fetch: broken, connect: noSocket })).rejects.toThrow(
+    await expect(
+      egress(unreachable, URL_, { ...UNBLOCKER, fetch: broken, connect: noSocket }),
+    ).rejects.toThrow(
       `No route could fetch https://example.org/page: ${NO_PROXY}; fallback: fetch failed`,
     );
   });
@@ -205,7 +212,7 @@ describe("the tunnel", () => {
     const t = tunnel(() => relayed("from home"));
     const s = site();
     const got = await egress({ TUNNEL: t, ...unreachable }, URL_, {
-      via: ["tunnel", "smart"],
+      via: ["tunnel", "unblocker-proxy"],
       fetch: s.get,
       connect: noSocket,
     });
@@ -237,7 +244,7 @@ describe("the tunnel", () => {
 
   it("offline, hands over to the next route named, then the fallback", async () => {
     const got = await egress({ TUNNEL: dead, ...unreachable }, URL_, {
-      via: ["tunnel", "smart"],
+      via: ["tunnel", "unblocker-proxy"],
       fetch: site().get,
       connect: noSocket,
     });
@@ -409,9 +416,9 @@ describe("via", () => {
   });
 
   it("is always followed by the fallback, even after a single route", async () => {
-    const got = await egress({}, URL_, { via: "smart", fetch: site().get });
+    const got = await egress({}, URL_, { via: "unblocker-proxy", fetch: site().get });
     expect(got.via).toBe("fallback");
-    expect(got.skipped).toEqual([NO_SMART]);
+    expect(got.skipped).toEqual([NO_UNBLOCKER]);
   });
 
   it("tries a route named twice only once", async () => {
@@ -437,8 +444,8 @@ describe("via", () => {
     const set = await egress({ TUNNEL: t, EGRESS_VIA: "tunnel" }, URL_, { fetch: site().get });
     expect(set.via).toBe("tunnel");
     const unset = await egress({ TUNNEL: t }, URL_, { fetch: site().get });
-    expect(unset.via).toBe("fallback");
-    expect(unset.skipped).toEqual([NO_SMART]);
+    expect(unset.via).toBe("plain");
+    expect(unset.skipped).toEqual([]);
   });
 
   it("from the call wins over EGRESS_VIA", async () => {
@@ -587,10 +594,8 @@ describe("shelvick", () => {
     expect(r.via).toBe("shelvick");
     expect(await r.response.text()).toBe("<h1>Act</h1>");
     expect(w.calls[0]!.url).toContain("maxTotalChargeUsd=0.07");
-    // Only the headers the Actor accepts go along; a cookie would make it refuse the run.
-    expect((w.calls[0]!.body as { urls: unknown[] }).urls).toEqual([
-      { url: URL_, headers: { Accept: "text/html" } },
-    ]);
+    // None of the caller's headers go along: a pinned User-Agent gets its browser tiers refused.
+    expect((w.calls[0]!.body as { urls: unknown[] }).urls).toEqual([URL_]);
   });
 
   it("carries the site's own status, so a block is still seen as one", async () => {
@@ -622,6 +627,39 @@ describe("unblocker-proxy", () => {
       fetch: get,
       connect: noSocket,
     });
-    expect(r.skipped).toEqual([NO_PROXY.replace(/^smart/, "unblocker-proxy")]);
+    expect(r.skipped).toEqual([NO_PROXY]);
+  });
+});
+
+describe("smart", () => {
+  it("stands for plain, then shelvick", async () => {
+    const w = world({
+      site: () => page("no", 403),
+      shelvick: () => shelvickGot(200),
+      stored: () => page("<p>page</p>", 200, { "content-type": "text/html" }),
+    });
+    const r = await egress(TOKEN, URL_, { via: "smart", fetch: w.get });
+    expect(r.via).toBe("shelvick");
+    expect(await r.response.text()).toBe("<p>page</p>");
+    expect(r.skipped).toEqual(["plain: blocked (HTTP 403)"]);
+    expect(w.hosts()).toEqual([
+      URL_,
+      SHELVICK_URL,
+      "https://api.apify.com/v2/key-value-stores/k/records/html-0.html",
+    ]);
+  });
+
+  it("can sit among other routes, each still tried once", async () => {
+    const w = world({ site: () => page("no", 403), shelvick: () => shelvickGot(403) });
+    const r = await egress(TOKEN, URL_, { via: "plain,smart", fetch: w.get });
+    expect(w.hosts().filter((h) => h === URL_)).toHaveLength(1);
+    expect(r.response.status).toBe(403);
+  });
+
+  it("for anything but GET, is plain alone", async () => {
+    const w = world({ site: () => page("ok") });
+    const r = await egress(TOKEN, URL_, { via: "smart", method: "POST", body: "{}", fetch: w.get });
+    expect(r.via).toBe("plain");
+    expect(w.calls).toHaveLength(1);
   });
 });
