@@ -5,6 +5,7 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import Worker, {
+  billedSince,
   byActor,
   formatBudget,
   formatByActor,
@@ -189,5 +190,73 @@ describe("spend by Actor", () => {
 
   it("says so when the window is empty rather than printing an empty table", () => {
     expect(formatByActor([], {}, "2026-09-01")).toBe("No runs since 2026-09-01.");
+  });
+});
+
+describe("spend that has no run", () => {
+  const rows = byActor([
+    { actId: "aaa", status: "SUCCEEDED", usageTotalUsd: 2, startedAt: "2026-11-20T00:00:00Z" },
+  ]);
+
+  it("names the difference between the runs and the bill, and where it can come from", () => {
+    const out = formatByActor(rows, {}, "2026-11-10", 5.25);
+    expect(out).toContain("Billed to the account over the same days: $5.25.");
+    expect(out).toContain("About $3.25 of that is not from your own runs");
+    expect(out).toContain("Server Actors");
+  });
+
+  it("says nothing of a gap that is only rounding", () => {
+    const out = formatByActor(rows, {}, "2026-11-10", 2.02);
+    expect(out).toContain("$2.02");
+    expect(out).not.toContain("not from your own runs");
+  });
+
+  it("still reports the bill when there were no runs at all", () => {
+    const out = formatByActor([], {}, "2026-11-10", 1.4);
+    expect(out).toContain("No runs since 2026-11-10.");
+    expect(out).toContain("About $1.40 of that is not from your own runs");
+  });
+
+  it("leaves the bill out when it could not be read", () => {
+    expect(formatByActor(rows, {}, "2026-11-10")).not.toContain("Billed");
+  });
+
+  const cycle = (startAt: string, endAt: string, days: [string, number][]) => ({
+    data: {
+      usageCycle: { startAt, endAt },
+      dailyServiceUsages: days.map(([date, usd]) => ({ date, totalUsageCreditsUsd: usd })),
+    },
+  });
+  const CYCLES: Record<string, unknown> = {
+    "2026-11-01": cycle("2026-10-04T00:00:00.000Z", "2026-11-03T23:59:59.999Z", [
+      ["2026-10-31T00:00:00.000Z", 9], // before the window
+      ["2026-11-01T00:00:00.000Z", 1],
+      ["2026-11-03T00:00:00.000Z", 2],
+    ]),
+    "2026-11-04": cycle("2026-11-04T00:00:00.000Z", "2026-12-03T23:59:59.999Z", [
+      ["2026-11-04T00:00:00.000Z", 0.5],
+    ]),
+  };
+  const NOW = Date.parse("2026-11-20T00:00:00Z");
+
+  it("adds the days in the window across every cycle it touches", async () => {
+    const asked: string[] = [];
+    const read = async (path: string) => {
+      asked.push(path);
+      return CYCLES[path.split("date=")[1]!];
+    };
+    expect(await billedSince(read, "2026-11-01", NOW)).toBe(3.5);
+    expect(asked).toEqual([
+      "/users/me/usage/monthly?date=2026-11-01",
+      "/users/me/usage/monthly?date=2026-11-04",
+    ]);
+  });
+
+  it("gives no figure rather than half of one when a cycle cannot be read", async () => {
+    const read = async (path: string) => {
+      if (path.endsWith("2026-11-04")) throw new Error("Apify 500");
+      return CYCLES[path.split("date=")[1]!];
+    };
+    expect(await billedSince(read, "2026-11-01", NOW)).toBeNull();
   });
 });
