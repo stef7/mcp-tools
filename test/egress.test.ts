@@ -598,6 +598,16 @@ describe("shelvick", () => {
     expect((w.calls[0]!.body as { urls: unknown[] }).urls).toEqual([URL_]);
   });
 
+  it("calls a page HTML when the store serves it as text/plain", async () => {
+    const stored = (body: string) => () => page(body, 200, { "content-type": "text/plain" });
+    const html = world({ shelvick: () => shelvickGot(200), stored: stored(" <!DOCTYPE html><p>") });
+    const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: html.get });
+    expect(r.response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    const csv = world({ shelvick: () => shelvickGot(200), stored: stored("a,b\n1,2") });
+    const c = await egress(TOKEN, URL_, { via: "shelvick", fetch: csv.get });
+    expect(c.response.headers.get("content-type")).toBe("text/plain");
+  });
+
   it("carries the site's own status, so a block is still seen as one", async () => {
     const w = world({
       shelvick: () => shelvickGot(403),
