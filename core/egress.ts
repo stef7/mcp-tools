@@ -2,19 +2,21 @@
  * Getting a URL off the open web past whatever blocks a Cloudflare IP, through whichever routes
  * the caller names, in the order it names them:
  *
+ *   smart            the default: plain, then shelvick. Free when the site lets plain in, and
+ *                    about $0.001 to $0.01 a page when it does not.
  *   plain            the worker's own `fetch`, from whichever Cloudflare colo ran it. Free.
  *   epctex           epctex/web-fetch-api, a multi-tenant Apify Server Actor: one request in, the
  *                    page out. Tried without a browser ($0.00039), then with one ($0.00079) if the
- *                    first is blocked. Failed requests are free. Needs APIFY_TOKEN.
+ *                    first is blocked. Failed requests are free. Its browser can take minutes,
+ *                    so it is left out of smart. Needs APIFY_TOKEN.
  *   shelvick         shelvick/smart-page-fetcher, an Apify Actor run in this account: plain HTTP,
  *                    then a browser, then a stealth browser on residential IPs, charged only for
- *                    the tier that got the page ($0.0005 to $0.0095 and up). About 5 to 30
+ *                    the tier that got the page ($0.0005 to $0.0095 and up). About 5 to 40
  *                    seconds, since it starts a run. Capped per run. Needs APIFY_TOKEN.
  *   unblocker-proxy  Apify Proxy's Unblocker, through core/proxy.ts: it routes each request to get
  *                    past bot checks, CAPTCHAs and geo-blocks and picks the country itself. $0.0015
- *                    a request, and a refused one seems to count. Needs APIFY_PROXY_PASSWORD.
- *   smart            for now the old name of unblocker-proxy, kept until every caller has moved.
- *                    It is to become plain, epctex, shelvick.
+ *                    a request, and a refused one seems to count. The only paid route for a
+ *                    method other than GET. Needs APIFY_PROXY_PASSWORD.
  *   tunnel           the Mac behind Cloudflare Tunnel, via scripts/cf-tunnel-relay.mjs: a home
  *                    connection in Australia. Only as good as the Mac is awake.
  *   browser          the same Mac, the page loaded in its browser (Brave): gets past challenges
@@ -26,7 +28,8 @@
  * named route come back instead, and failing that an error.
  *
  * `via` is the order of the named routes: `["tunnel", "smart"]`, or the same as a comma-separated
- * string. Unset, it is the worker's `EGRESS_VIA`, and failing that `smart`.
+ * string; `smart` stands for plain then shelvick. Unset, it is the worker's `EGRESS_VIA`, and
+ * failing that `smart`.
  *
  * The next route is tried when one cannot get an answer at all, or when the answer is one of
  * `blockedBy` — a status a bot check or geo-block hands out, or a challenge header. Any other
@@ -34,8 +37,8 @@
  * `skipped`, so a caller can see why the fallback answered. The Unblocker also tries once more on
  * any error status before its answer stands; that goes in `skipped` too.
  *
- * The two Actors fetch pages (GET) and send none of the caller's headers but Accept,
- * Accept-Language, User-Agent and Referer (shelvick only); epctex sends none.
+ * The two Actors fetch pages (GET) and send none of the caller's headers: a browser tier with a
+ * caller's User-Agent pinned on it looks more like a bot, not less.
  */
 
 import { APIFY_PROXY_CA } from "./apify-ca";
@@ -52,7 +55,9 @@ export const ROUTES = [
 ] as const;
 export type Route = (typeof ROUTES)[number];
 
-export const DEFAULT_VIA: readonly Route[] = ["smart"];
+/** What `smart` stands for, and so the order when nothing names one. */
+export const SMART: readonly Route[] = ["plain", "shelvick"];
+export const DEFAULT_VIA = SMART;
 
 /** What answered: a named route, or the worker's own fetch after them. */
 export type Answered = Route | "fallback";
@@ -81,7 +86,7 @@ export const blockedBy = (res: Response): string | undefined => {
   return undefined;
 };
 
-/** Routes in order, as a list or as `"tunnel,smart"`. */
+/** Routes in order, as a list or as `"tunnel,smart"`; `smart` comes back as what it stands for. */
 export type Via = string | readonly string[];
 
 /**
@@ -95,7 +100,8 @@ export const parseVia = (via: Via | undefined): Route[] | undefined => {
     .filter(Boolean);
   const bad = names.filter((n) => !(ROUTES as readonly string[]).includes(n));
   if (bad.length) throw new Error(`Unknown route ${bad.join(", ")}; use ${ROUTES.join(", ")}.`);
-  return names.length ? [...new Set(names as Route[])] : undefined;
+  const routes = (names as Route[]).flatMap((n) => (n === "smart" ? SMART : [n]));
+  return routes.length ? [...new Set(routes)] : undefined;
 };
 
 const orderFor = (env: EgressEnv, opts: EgressOptions) =>
@@ -116,13 +122,13 @@ export type EgressEnv = {
 export type EgressOptions = {
   headers?: Record<string, string>;
   /**
-   * Default GET. Anything else goes by the smart route and the fallback only: the relay behind
+   * Default GET. Anything else goes by unblocker-proxy, plain and the fallback only: the relay behind
    * `tunnel` and `browser` fetches pages, so those are skipped, saying why.
    */
   method?: string;
   body?: string;
   /**
-   * The smart route tries once more after an error status. That is safe for GET and HEAD; say
+   * The Unblocker tries once more after an error status. That is safe for GET and HEAD; say
    * so here for another method that is just as safe to repeat, such as a POST that only reads.
    */
   idempotent?: boolean;
@@ -130,9 +136,9 @@ export type EgressOptions = {
   via?: Via;
   /** The fetch used by plain, the fallback and the two Actors; tests replace it. */
   fetch?: typeof fetch;
-  /** The smart route's TCP connect; tests replace it. */
+  /** The Unblocker's TCP connect; tests replace it. */
   connect?: ProxyFetchOptions["connect"];
-  /** The certificate the smart route trusts; tests replace it. */
+  /** The certificate the Unblocker trusts; tests replace it. */
   trust?: string;
 };
 
@@ -256,9 +262,9 @@ const viaTunnel = async (
   return res;
 };
 
-// ─── smart ────────────────────────────────────────────────────────────────────────────────────
+// ─── unblocker-proxy ──────────────────────────────────────────────────────────────────────────
 /**
- * The smart route is Apify Proxy's Unblocker. The group rides in the username; the password is
+ * unblocker-proxy is Apify Proxy's Unblocker. The group rides in the username; the password is
  * the proxy password from Apify Console -> Proxy, not the API token. External connections need a
  * paid Apify plan.
  *
@@ -271,7 +277,7 @@ const viaTunnel = async (
 const APIFY_PROXY = { hostname: "proxy.apify.com", port: 8000, username: "groups-UNBLOCKER" };
 
 /** What a failed attempt through Unblocker goes into `skipped` as. */
-const smartPass = (e: unknown, name: string) => {
+const unblockerPass = (e: unknown, name: string) => {
   // Apify does not document what it answers once Unblocker units run out, so every refusal
   // moves on; the status says which it was.
   if (e instanceof ProxyError && e.status === 407)
@@ -302,7 +308,7 @@ const isRead = (method?: string) => {
  */
 const UNBLOCKER_TIMEOUT_MS = 25_000;
 
-const viaSmart = async (
+const viaUnblocker = async (
   password: string,
   url: string,
   opts: EgressOptions,
@@ -324,12 +330,12 @@ const viaSmart = async (
     first = await attempt();
     if (first.status < 400 || !again) return first;
   } catch (e) {
-    if (!(e instanceof ProxyError) || e.status === 407 || !again) throw smartPass(e, name);
-    notes.push(`${smartPass(e, name).message}; tried again`);
+    if (!(e instanceof ProxyError) || e.status === 407 || !again) throw unblockerPass(e, name);
+    notes.push(`${unblockerPass(e, name).message}; tried again`);
     try {
       return await attempt();
     } catch (again) {
-      throw smartPass(again, name);
+      throw unblockerPass(again, name);
     }
   }
   notes.push(`${name}: HTTP ${first.status}; tried again`);
@@ -411,10 +417,13 @@ const viaEpctex = async (token: string, url: string, get: typeof fetch, notes: s
  */
 export const SHELVICK_URL =
   "https://api.apify.com/v2/acts/shelvick~smart-page-fetcher/run-sync-get-dataset-items";
-/** The Actor's own budget, then a margin for the run to start and stop. */
-const SHELVICK_BUDGET_MS = 35_000;
-const SHELVICK_TIMEOUT_MS = 50_000;
-const SHELVICK_HEADERS = ["accept", "accept-language", "user-agent", "referer"];
+/**
+ * The Actor's own budget, then a margin for the run to start and stop. A browser fetch has taken
+ * it 28 seconds, and with 35 the run gave up before trying; the whole must still fit a 60-second
+ * tool call after plain has had its go.
+ */
+const SHELVICK_BUDGET_MS = 40_000;
+const SHELVICK_TIMEOUT_MS = 48_000;
 
 type ShelvickItem = {
   status?: string;
@@ -423,15 +432,7 @@ type ShelvickItem = {
   outputs?: { html?: string };
 };
 
-const viaShelvick = async (
-  token: string,
-  url: string,
-  headers: Record<string, string>,
-  get: typeof fetch,
-) => {
-  const sent = Object.fromEntries(
-    Object.entries(headers).filter(([k]) => SHELVICK_HEADERS.includes(k.toLowerCase())),
-  );
+const viaShelvick = async (token: string, url: string, get: typeof fetch) => {
   const query = new URLSearchParams({
     timeout: String(SHELVICK_TIMEOUT_MS / 1000),
     memory: "1024",
@@ -443,11 +444,11 @@ const viaShelvick = async (
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        urls: [Object.keys(sent).length ? { url, headers: sent } : url],
+        urls: [url],
         outputs: ["html"],
         runtime_budget_ms: SHELVICK_BUDGET_MS,
       }),
-      signal: AbortSignal.timeout(SHELVICK_TIMEOUT_MS + 5_000),
+      signal: AbortSignal.timeout(SHELVICK_TIMEOUT_MS + 4_000),
     });
   } catch (e) {
     throw new Pass(
@@ -491,10 +492,6 @@ export const egress = async (
   const skipped: string[] = [];
   const method = (opts.method ?? "GET").toUpperCase();
   const pageOnly = method === "GET" ? undefined : `only fetches pages, not ${method}`;
-  const unblocker = (name: Route) =>
-    env.APIFY_PROXY_PASSWORD
-      ? () => viaSmart(env.APIFY_PROXY_PASSWORD!, url, opts, skipped, name)
-      : `${name}: no APIFY_PROXY_PASSWORD`;
   const plain = () =>
     get(url, {
       headers,
@@ -517,10 +514,13 @@ export const egress = async (
     shelvick: pageOnly
       ? `shelvick: ${pageOnly}`
       : env.APIFY_TOKEN
-        ? () => viaShelvick(env.APIFY_TOKEN!, url, headers, get)
+        ? () => viaShelvick(env.APIFY_TOKEN!, url, get)
         : "shelvick: no APIFY_TOKEN",
-    "unblocker-proxy": unblocker("unblocker-proxy"),
-    smart: unblocker("smart"),
+    "unblocker-proxy": env.APIFY_PROXY_PASSWORD
+      ? () => viaUnblocker(env.APIFY_PROXY_PASSWORD!, url, opts, skipped, "unblocker-proxy")
+      : "unblocker-proxy: no APIFY_PROXY_PASSWORD",
+    // parseVia has already put plain and shelvick in its place.
+    smart: "smart: stands for plain, shelvick",
     tunnel: pageOnly
       ? `tunnel: ${pageOnly}`
       : env.TUNNEL

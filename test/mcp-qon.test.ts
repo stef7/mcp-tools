@@ -328,7 +328,7 @@ describe("when APH's firewall blocks Cloudflare", () => {
       headers: { "content-type": "text/html" },
     });
 
-  it("sends the same request through mcp-fetch's smart route", async () => {
+  it("sends the same request through mcp-fetch's unblocker-proxy route", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => waf());
     const asked: { url: string; opts: Record<string, unknown> }[] = [];
     const FETCH = {
@@ -345,25 +345,25 @@ describe("when APH's firewall blocks Cloudflare", () => {
     const data = asked.find((a) => a.url.endsWith("/api/qon/getdata"))!;
     expect(data.opts).toMatchObject({
       method: "POST",
-      via: ["smart"],
+      via: ["unblocker-proxy"],
       idempotent: true,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
     expect(new URLSearchParams(String(data.opts.body)).get("fieldParliament")).toBe("48");
   });
 
-  it("says what was tried when the smart route is refused too", async () => {
+  it("says what was tried when the Unblocker is refused too", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => waf());
     const FETCH = {
       egress: async () => {
         const res = waf();
-        res.headers.set("x-egress-skipped", "smart: blocked (HTTP 403)");
+        res.headers.set("x-egress-skipped", "unblocker-proxy: blocked (HTTP 403)");
         return res;
       },
     };
     const r = await call("search", {}, { ...env, FETCH } as unknown as Env);
     expect(r.isError).toBe(true);
-    expect(r.content[0]!.text).toContain("tried: smart: blocked (HTTP 403)");
+    expect(r.content[0]!.text).toContain("tried: unblocker-proxy: blocked (HTTP 403)");
   });
 });
 
