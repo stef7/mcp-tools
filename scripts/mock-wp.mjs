@@ -258,7 +258,7 @@ createServer(async (req, res) => {
 
   if (path === "/wp-json/" || path === "/wp-json") {
     return send(res, 200, {
-      namespaces: ["wp/v2", ...(tecSite ? ["tribe/events/v1", "wc/v3"] : [])],
+      namespaces: ["wp/v2", "batch/v1", ...(tecSite ? ["tribe/events/v1", "wc/v3"] : [])],
     });
   }
   if (path === "/wp-json/wp/v2/types") {
@@ -340,6 +340,35 @@ createServer(async (req, res) => {
     return send(res, 200, [{ id: 7, name: "News", slug: "news", count: 3 }], { "X-WP-Total": "1" });
   }
 
+  // The batch endpoint: each request runs against the same posts store, as WordPress would.
+  // A non-integer `author` fails validation, which with require-all-validate stops everything.
+  if (path === "/wp-json/batch/v1" && req.method === "POST") {
+    const { requests = [], validation } = await readBody(req);
+    if (requests.length > 25)
+      return send(res, 400, { code: "rest_batch_max_requests_exceeded", message: "Too many." });
+    const invalid = (r) => r.body?.author !== undefined && !Number.isInteger(r.body.author);
+    const bad = { code: "rest_invalid_param", message: "Invalid parameter(s): author" };
+    if (validation === "require-all-validate" && requests.some(invalid)) {
+      return send(res, 207, {
+        failed: "validation",
+        responses: requests.map((r) =>
+          invalid(r) ? { status: 400, body: bad } : { status: 200, body: null },
+        ),
+      });
+    }
+    const responses = requests.map((r) => {
+      const m = r.path.match(/^\/wp\/v2\/(posts|pages)\/(\d+)$/);
+      const found = m && store.posts.find((p) => p.id === Number(m[2]));
+      if (!found)
+        return { status: 404, body: { code: "rest_post_invalid_id", message: "Invalid post ID." } };
+      if (invalid(r)) return { status: 400, body: bad };
+      if (r.body.title) found.title = { rendered: r.body.title };
+      if (r.body.author !== undefined) found.author = r.body.author;
+      return { status: 200, body: { ...found, sent: r.body } };
+    });
+    return send(res, 207, { responses });
+  }
+
   // wp/v2 posts: list, create, read, update, delete
   const wp = path.match(/^\/wp-json\/wp\/v2\/(posts|pages)(?:\/(\d+))?$/);
   if (wp) {
@@ -368,6 +397,7 @@ createServer(async (req, res) => {
       return send(res, 404, { code: "rest_post_invalid_id", message: "Invalid post ID." });
     if (body.title) found.title = { rendered: body.title };
     if (body.status) found.status = body.status;
+    if (body.author !== undefined) found.author = body.author;
     return send(res, 200, { ...found, sent: body });
   }
 

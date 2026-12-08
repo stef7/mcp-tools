@@ -50,6 +50,8 @@ export type WriteArgs = {
   slug?: string;
   date?: string;
   featured_media?: number;
+  /** The new author's user ID on this site. Needs edit_others_posts, which Editors have. */
+  author?: number;
   [taxonomy: string]: string | number | undefined;
 };
 
@@ -564,7 +566,16 @@ export const listTerms = async (
 // ─── Write ─────────────────────────────────────────────────────────────────────────────────────
 /** Only the fields actually supplied are sent, so an update leaves everything else alone. */
 const bodyFor = async (args: WriteArgs, type: PostType, s: Schema) => {
-  const keep = ["title", "content", "excerpt", "status", "slug", "date", "featured_media"] as const;
+  const keep = [
+    "title",
+    "content",
+    "excerpt",
+    "status",
+    "slug",
+    "date",
+    "featured_media",
+    "author",
+  ] as const;
   const body: Record<string, unknown> = {};
   for (const k of keep) if (args[k] !== undefined) body[k] = args[k];
   for (const [restBase, id] of Object.entries(await taxParams(args, type, s))) {
@@ -617,6 +628,75 @@ export const remove = async (
   return force
     ? `Permanently deleted ${type.name} ${id}. This cannot be undone.`
     : `Moved ${type.name} ${id} to the trash. Restore it in wp-admin, or pass force to purge it.`;
+};
+
+// ─── Batch ─────────────────────────────────────────────────────────────────────────────────────
+/** WordPress refuses a batch longer than this unless a plugin raises `rest_get_max_batch_size`. */
+export const MAX_BATCH = 25;
+
+/**
+ * Where this site's batch endpoint lives, or null when it has none. WordPress 5.6+ lists
+ * `batch/v1` among its namespaces. The endpoint sits beside wp/v2 under the same root, so it is
+ * only offered when the API base is a plain `<root>/wp/v2`: a free WordPress.com site's
+ * `/wp/v2/sites/<host>` routes have no batch counterpart this worker could address.
+ */
+export const batchUrl = (s: Schema) =>
+  s.namespaces.includes("batch/v1") && /\/wp\/v2$/.test(s.apiBase)
+    ? s.apiBase.replace(/\/wp\/v2$/, "/batch/v1")
+    : null;
+
+export type BatchItem = WriteArgs & { type: string; id: number };
+type BatchReply = { failed?: string; responses?: { status?: number; body?: Item & WpError }[] };
+
+/**
+ * Up to MAX_BATCH updates in one request to `/batch/v1`. `require-all-validate` makes WordPress
+ * check every request's fields before it writes any of them, so a typo in item 7 cannot leave
+ * items 1–6 changed and 8–25 not. Past validation each item stands alone: one that fails (a
+ * wrong ID, say) is reported and the rest still go through.
+ */
+export const batchUpdate = async (items: BatchItem[], s: Schema, creds: Creds) => {
+  const url = batchUrl(s);
+  if (!url) return `${s.base} offers no batch endpoint (WordPress 5.6 or later is needed).`;
+  if (!items.length) return "Nothing to update: no items were supplied.";
+  if (items.length > MAX_BATCH)
+    return `WordPress takes at most ${MAX_BATCH} requests per batch; split these ${items.length}.`;
+
+  const prefix = s.apiBase.slice(s.apiBase.lastIndexOf("/wp/v2"));
+  const requests = [];
+  for (const { type: restBase, id, ...args } of items) {
+    const type = findType(s, restBase);
+    if (!type)
+      return `Unknown content type "${restBase}". Available: ${available(Object.values(s.postTypes))}`;
+    const body = await bodyFor(args, type, s);
+    if (!Object.keys(body).length) return `Nothing to update for ${restBase} ${id}: no fields.`;
+    requests.push({ method: "POST", path: `${prefix}/${type.rest_base}/${id}`, body });
+  }
+
+  const { body } = await call(url, creds, {
+    method: "POST",
+    body: { validation: "require-all-validate", requests },
+  });
+  const reply = (body ?? {}) as BatchReply;
+  const responses = reply.responses ?? [];
+  const lines = items.map(({ type, id }, i) => {
+    const r = responses[i];
+    const b = r?.body ?? ({} as Item & WpError);
+    const ok = r?.status !== undefined && r.status < 300;
+    if (ok) {
+      const title = stripHtml(b.title?.rendered || "(untitled)");
+      const author = (b as { author?: number }).author;
+      return `✓ ${type} ${id}: ${title}${author !== undefined ? ` (author ${author})` : ""}`;
+    }
+    const why = b.message ? `${b.message}${b.code ? ` (${b.code})` : ""}` : "no response";
+    return `✗ ${type} ${id}: ${r?.status ?? "?"} ${why}`;
+  });
+  const done = lines.filter((l) => l.startsWith("✓")).length;
+  const head =
+    reply.failed === "validation"
+      ? "Nothing was changed: WordPress rejected the batch before writing, because at least one " +
+        "request did not validate."
+      : `Updated ${done} of ${items.length}.`;
+  return `${head}\n\n${lines.join("\n")}`;
 };
 
 // ─── Lookups shared by the tool definitions ────────────────────────────────────────────────────
