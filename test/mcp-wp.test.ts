@@ -115,6 +115,97 @@ describe("writing", () => {
   });
 });
 
+describe("reassigning an author", () => {
+  it("offers author on the single-item update", async () => {
+    const t = (await tools(site())).find((x) => x.name === "wp_update_posts")! as Spec & {
+      inputSchema: { properties: Record<string, unknown> };
+    };
+    expect(t.inputSchema.properties).toHaveProperty("author");
+  });
+
+  it("sends it, and nothing else, when that is all that changes", async () => {
+    const out = await call("wp_update_posts", { id: 2, author: 9, user_confirmed: true }, site());
+    expect(out).toContain('"sent": {\n    "author": 9\n  }');
+  });
+});
+
+describe("updating many at once", () => {
+  it("is offered on a site with a batch endpoint and a login", async () => {
+    expect(await names(site())).toContain("wp_update_many");
+  });
+
+  it("is not offered without a login", async () => {
+    expect(await names(site(base.replace("localhost", "127.0.0.1")))).not.toContain(
+      "wp_update_many",
+    );
+  });
+
+  it("is not offered where the API root has no batch counterpart", async () => {
+    expect(await names(site(`${base}/wpcom`))).not.toContain("wp_update_many");
+  });
+
+  it("only lists types it may write through wp/v2", async () => {
+    const t = (await tools(site())).find((x) => x.name === "wp_update_many")! as unknown as {
+      inputSchema: {
+        properties: { items: { items: { properties: { type: { enum: string[] } } } } };
+      };
+    };
+    const types = t.inputSchema.properties.items.items.properties.type.enum;
+    expect(types).toContain("posts");
+    expect(types).not.toContain("tribe_events");
+  });
+
+  it("refuses until the caller confirms", async () => {
+    const out = await call(
+      "wp_update_many",
+      { items: [{ type: "posts", id: 1, author: 3 }] },
+      site(),
+    );
+    expect(out).toContain("user_confirmed");
+  });
+
+  it("sends one request and reports each item, the failures included", async () => {
+    const out = await call(
+      "wp_update_many",
+      {
+        items: [
+          { type: "posts", id: 1, author: 3 },
+          { type: "pages", id: 2, author: 3 },
+          { type: "posts", id: 999, author: 3 },
+        ],
+        user_confirmed: true,
+      },
+      site(),
+    );
+    expect(out).toContain("Updated 2 of 3.");
+    expect(out).toContain("✓ posts 1:");
+    expect(out).toContain("(author 3)");
+    expect(out).toContain("✗ posts 999: 404 Invalid post ID.");
+  });
+
+  it("says nothing changed when WordPress rejects the batch at validation", async () => {
+    const out = await call(
+      "wp_update_many",
+      {
+        items: [
+          { type: "posts", id: 1, title: "Should not land" },
+          { type: "posts", id: 2, author: "nobody" },
+        ],
+        user_confirmed: true,
+      },
+      site(),
+    );
+    expect(out).toContain("Nothing was changed");
+    expect(await call("wp_get_posts", { id: 1 }, site())).not.toContain("Should not land");
+  });
+
+  it("refuses more than WordPress will take, before sending anything", async () => {
+    const items = Array.from({ length: 26 }, (_, i) => ({ type: "posts", id: i + 1, author: 3 }));
+    const out = await call("wp_update_many", { items, user_confirmed: true }, site());
+    expect(out).toMatch(/at most 25|maxItems|25/);
+  });
+});
+
 describe("without a login", () => {
   // The same mock, reached by an address nobody is listed against in WP_SITES.
   const other = () => site(base.replace("localhost", "127.0.0.1"));

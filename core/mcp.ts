@@ -23,6 +23,8 @@ export type JSONSchema = {
   required?: readonly string[];
   additionalProperties?: boolean | JSONSchema;
   items?: JSONSchema;
+  minItems?: number;
+  maxItems?: number;
   minimum?: number;
   maximum?: number;
 };
