@@ -258,7 +258,9 @@ createServer(async (req, res) => {
 
   if (path === "/wp-json/" || path === "/wp-json") {
     return send(res, 200, {
-      namespaces: ["wp/v2", "batch/v1", ...(tecSite ? ["tribe/events/v1", "wc/v3"] : [])],
+      // As real WordPress does: /batch/v1 is a route in the index, not one of its namespaces.
+      namespaces: ["wp/v2", ...(tecSite ? ["tribe/events/v1", "wc/v3"] : [])],
+      routes: { "/": {}, "/batch/v1": {}, "/wp/v2": {} },
     });
   }
   if (path === "/wp-json/wp/v2/types") {
