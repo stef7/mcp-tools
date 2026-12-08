@@ -13,6 +13,8 @@ import { NAMESPACE, TEC_TYPES, tecTools } from "./tec";
 import { NAMESPACE as WC, WC_TYPES, wcGenericTools, wcTools } from "./woo";
 import {
   available,
+  batchUpdate,
+  batchUrl,
   create,
   credsFor,
   discoverSite,
@@ -21,6 +23,7 @@ import {
   get,
   listTerms,
   loginReport,
+  MAX_BATCH,
   needsLogin,
   usable,
   pluralise,
@@ -29,6 +32,7 @@ import {
   siteUrl,
   update,
   type Creds,
+  type BatchItem,
   type Login,
   type PostType,
   type Schema,
@@ -68,6 +72,11 @@ const WRITE_PROPS = {
   slug: { type: "string", description: "URL slug." },
   date: { type: "string", description: "Publish date, e.g. 2026-09-01T09:00:00." },
   featured_media: { type: "integer", description: "Attachment ID for the featured image." },
+  author: {
+    type: "integer",
+    description:
+      "User ID of the new author on this site. Reassigning needs edit_others_posts (Editors have it).",
+  },
 } as const satisfies Record<string, JSONSchema>;
 
 const URL_PROP = {
@@ -92,6 +101,10 @@ export const siteTools = async (s: Schema, creds: Creds | null): Promise<Tools> 
   const host = new URL(s.base).hostname;
   const hasTec = s.namespaces.includes(NAMESPACE);
   const hasWc = s.namespaces.includes(WC);
+  /** rest_bases this connector may write through wp/v2, for the batch tool's `type` enum. */
+  const writable: string[] = [];
+  /** Every writable type's taxonomy filters, since a batch can mix types. */
+  let batchTaxonomies: Record<string, JSONSchema> = {};
 
   for (const type of Object.values(s.postTypes)) {
     const taxonomies = taxProps(type, s);
@@ -118,6 +131,8 @@ export const siteTools = async (s: Schema, creds: Creds | null): Promise<Tools> 
     // the event meta, or the price, stock and SKU.
     if (!creds || (hasTec && TEC_TYPES.includes(type.slug))) continue;
     if (hasWc && WC_TYPES.includes(type.slug)) continue;
+    writable.push(type.rest_base);
+    batchTaxonomies = { ...batchTaxonomies, ...taxonomies };
 
     tools[`create_${type.rest_base}`] = {
       description: `Create ${type.name} on ${host}. Creates a draft unless status says otherwise.`,
@@ -161,6 +176,41 @@ export const siteTools = async (s: Schema, creds: Creds | null): Promise<Tools> 
       },
       run: ({ id, force }: { id: number; force?: boolean }) =>
         remove(id, force === true, type, s, creds),
+    };
+  }
+
+  // One request to /batch/v1 instead of one per item: for sweeping changes such as reassigning
+  // authors, and so the client asks for one confirmation rather than twenty-five.
+  if (creds && writable.length && batchUrl(s)) {
+    tools["update_many"] = {
+      description:
+        `Update up to ${MAX_BATCH} items on ${host} in one request, through WordPress's batch ` +
+        "endpoint. Each item names its type and ID, and only the fields being changed. Types " +
+        "can be mixed. Every item's fields are validated before any is written; after that, " +
+        "each item succeeds or fails on its own and the reply lists which.",
+      confirm: true,
+      input: {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: MAX_BATCH,
+            items: {
+              type: "object",
+              required: ["type", "id"],
+              properties: {
+                type: { type: "string", enum: writable, description: "Content type rest_base." },
+                id: { type: "integer", description: "The item ID." },
+                ...WRITE_PROPS,
+                ...batchTaxonomies,
+              },
+            },
+          },
+        },
+      },
+      run: ({ items }: { items: BatchItem[] }) => batchUpdate(items, s, creds),
     };
   }
 
