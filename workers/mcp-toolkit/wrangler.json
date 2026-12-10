@@ -16,6 +16,7 @@
     { "binding": "DATA_GOV_AU", "service": "mcp-data-gov-au" },
     { "binding": "GHOST", "service": "mcp-ghost" },
     { "binding": "APIFY", "service": "mcp-apify" },
+    { "binding": "AI_GATEWAY", "service": "mcp-ai-gateway" },
     { "binding": "HAPPYHOUSESITTERS", "service": "mcp-happyhousesitters" },
     { "binding": "RIGHTTOKNOW", "service": "mcp-righttoknow" },
     { "binding": "QON", "service": "mcp-qon" },
