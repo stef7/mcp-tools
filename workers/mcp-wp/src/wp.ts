@@ -18,6 +18,8 @@ export type Schema = {
   taxonomies: Record<string, Taxonomy>;
   /** REST namespaces the site exposes, e.g. "wp/v2", "tribe/events/v1". */
   namespaces: string[];
+  /** Whether the index lists the `/batch/v1` route. It is a route, not a namespace. */
+  batch: boolean;
 };
 export type Term = { id: number; name: string; slug: string; count: number };
 type Rendered = { rendered?: string };
@@ -411,7 +413,9 @@ export const discoverSite = (base: string) =>
     if (!taxRes.ok) throw new Error(`Failed to fetch taxonomies from ${base}: ${taxRes.status}`);
     const types: Record<string, RawType> = await typesRes.json();
     const taxes: Record<string, RawTax> = await taxRes.json();
-    const root: { namespaces?: string[] } = rootRes.ok ? await rootRes.json() : {};
+    const root: { namespaces?: string[]; routes?: Record<string, unknown> } = rootRes.ok
+      ? await rootRes.json()
+      : {};
     const postTypes: Schema["postTypes"] = {};
     for (const [slug, t] of Object.entries(types)) {
       if (EXCLUDED.has(slug) || !t.rest_base || !t.rest_namespace?.startsWith("wp/v2")) continue;
@@ -434,7 +438,14 @@ export const discoverSite = (base: string) =>
         },
       ]),
     );
-    return { base, apiBase, postTypes, taxonomies, namespaces: root.namespaces ?? [] };
+    return {
+      base,
+      apiBase,
+      postTypes,
+      taxonomies,
+      namespaces: root.namespaces ?? [],
+      batch: "/batch/v1" in (root.routes ?? {}),
+    };
   });
 
 const getTerms = (apiBase: string, tax: Taxonomy) =>
@@ -635,15 +646,14 @@ export const remove = async (
 export const MAX_BATCH = 25;
 
 /**
- * Where this site's batch endpoint lives, or null when it has none. WordPress 5.6+ lists
- * `batch/v1` among its namespaces. The endpoint sits beside wp/v2 under the same root, so it is
+ * Where this site's batch endpoint lives, or null when it has none. WordPress 5.6+ lists the
+ * `/batch/v1` route in its index, but not among `namespaces`: the route is registered outside
+ * any namespace, so the namespace list is the wrong place to look. The endpoint sits beside wp/v2 under the same root, so it is
  * only offered when the API base is a plain `<root>/wp/v2`: a free WordPress.com site's
  * `/wp/v2/sites/<host>` routes have no batch counterpart this worker could address.
  */
 export const batchUrl = (s: Schema) =>
-  s.namespaces.includes("batch/v1") && /\/wp\/v2$/.test(s.apiBase)
-    ? s.apiBase.replace(/\/wp\/v2$/, "/batch/v1")
-    : null;
+  s.batch && /\/wp\/v2$/.test(s.apiBase) ? s.apiBase.replace(/\/wp\/v2$/, "/batch/v1") : null;
 
 export type BatchItem = WriteArgs & { type: string; id: number };
 type BatchReply = { failed?: string; responses?: { status?: number; body?: Item & WpError }[] };
