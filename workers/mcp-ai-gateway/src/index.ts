@@ -88,7 +88,6 @@ export const format = (rows: Row[], by: By, from: string, to: string) => {
 
 export default mcpWorker({
   ...cfg,
-  prefix: "ai_gateway",
   version,
   info: () => ({
     title: "AI Gateway spend",
