@@ -48,6 +48,7 @@ describe("a bound worker it cannot reach", () => {
     expect(body.unreachable?.map((u) => u.split(":")[0]).sort()).toEqual([
       "abc_ombudsman",
       "abc_search",
+      "ai_gateway",
       "apify",
       "archives",
       "data_gov_au",
