@@ -353,6 +353,38 @@ describe("CalDAV: writing back", () => {
     expect(again.status).toBe(412);
   });
 
+  it("an app retrying a new event while the first save is still running gets one task", async () => {
+    await fetch(`${base}/__mock/slow`, { method: "POST", body: JSON.stringify({ ms: 800 }) });
+    const body = event(
+      ["DTSTART;TZID=Australia/Melbourne:20261210T184500", "SUMMARY:Translation any luck?"],
+      "RETRY-1",
+    );
+    const put = () =>
+      dav("PUT", "/dav/calendars/inbox1/RETRY-1.ics", { body, headers: { "If-None-Match": "*" } });
+    const first = put();
+    // The retry goes out once the first save has reached Todoist, but before it has answered.
+    while (!(await requests()).some((q) => q.body.includes("item_add")))
+      await new Promise((r) => setTimeout(r, 20));
+    const [a, b] = await Promise.all([first, put()]);
+    expect(a.status).toBe(201);
+    expect([201, 412]).toContain(b.status);
+    expect((await requests()).filter((q) => q.body.includes("item_add"))).toHaveLength(1);
+  });
+
+  it("a retry finds the task by its UID before the name listing has caught up", async () => {
+    const body = event(
+      ["DTSTART;TZID=Australia/Melbourne:20261210T184500", "SUMMARY:Translation any luck?"],
+      "LAG-1",
+    );
+    const path = "/dav/calendars/inbox1/LAG-1.ics";
+    expect((await dav("PUT", path, { body })).status).toBe(201);
+    // A KV listing can lag a write by up to a minute. Take away what it would not show yet.
+    for (const k of (await env.DAV_MAP.list({ prefix: "names:" })).keys)
+      await env.DAV_MAP.delete(k.name);
+    expect((await dav("PUT", path, { body })).status).toBe(201);
+    expect((await requests()).filter((q) => q.body.includes("item_add"))).toHaveLength(1);
+  });
+
   it("refuses a repeating event Todoist could not hold, rather than dropping its rule", async () => {
     const r = await dav("PUT", "/dav/calendars/work1/rep.ics", {
       body: event(["DTSTART:20261205T090000Z", "RRULE:FREQ=WEEKLY", "SUMMARY:Gym"], "rep"),
