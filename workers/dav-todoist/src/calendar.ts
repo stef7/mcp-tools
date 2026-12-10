@@ -25,12 +25,22 @@ export const idFromUid = (uid: string) => UID.exec(uid)?.[1];
 /** The task a file name of ours names, if it is one of ours. */
 export const idFromFile = (file: string) => /^([A-Za-z0-9_-]+)\.ics$/.exec(file)?.[1];
 
+/** What a UID's key holds while a request is still making its task. */
+export const PENDING = "pending";
+
+const hex = async (text: string) => {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 export const open = async (token: string, env: Env, zone?: string) => {
   const api: Client = client(token, env);
   const user: User = await api.user();
   const tz = zone || user.tz_info?.timezone || "UTC";
   const kv = env.DAV_MAP;
   const key = (id: string) => `names:${user.id}:${id}`;
+  /** One key per app UID, read with get. Hashed: a UID can be longer than a KV key may be. */
+  const uidKey = async (uid: string) => `uid:${user.id}:${await hex(uid)}`;
 
   let projects: Promise<Project[]> | undefined;
   let tasks: Promise<Task[]> | undefined;
@@ -80,6 +90,9 @@ export const open = async (token: string, env: Env, zone?: string) => {
     async remember(id: string, names: Names) {
       const ours = defaultNames(id);
       if (!kv) return;
+      // Also by UID, as a key of its own: a retry finds it with a get, without waiting for the
+      // listing below to catch up.
+      if (names.uid !== ours.uid) await kv.put(await uidKey(names.uid), id);
       if (names.file === ours.file && names.uid === ours.uid) {
         if ((await self.kept()).has(id)) await kv.delete(key(id));
         return;
@@ -113,8 +126,27 @@ export const open = async (token: string, env: Env, zone?: string) => {
       for (const [id, n] of await self.kept()) if (n.file === file) return id;
       return idFromFile(file);
     },
+    /**
+     * What a UID's own key holds: a task id, PENDING while a request is making the task, or
+     * null. Read with get, not list. A listing can lag a write by up to a minute, so a calendar
+     * app retrying a PUT a few seconds later was not matched to the task the first PUT made, and
+     * Todoist got a second one.
+     */
+    async uidEntry(uid: string) {
+      return kv ? kv.get(await uidKey(uid)) : null;
+    },
+    /** Marks a UID as being made, so a retry waits for this task rather than making another. */
+    async claim(uid: string) {
+      if (kv) await kv.put(await uidKey(uid), PENDING, { expirationTtl: 60 });
+    },
+    /** Lets go of a claim whose task was never made. */
+    async release(uid: string) {
+      if (kv) await kv.delete(await uidKey(uid));
+    },
     /** The task a UID stands for, if any. */
     async idForUid(uid: string) {
+      const direct = await self.uidEntry(uid);
+      if (direct && direct !== PENDING) return direct;
       for (const [id, n] of await self.kept()) if (n.uid === uid) return id;
       return idFromUid(uid);
     },

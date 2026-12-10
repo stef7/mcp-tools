@@ -11,7 +11,8 @@
  *   - project_update renames or recolours a project, but the Inbox keeps its name
  *   - item_close on a recurring task moves it to its next occurrence instead of completing it
  *
- * GET /__mock/requests lists every API request; POST /__mock/reset clears everything back to an
+ * GET /__mock/requests lists every API request; POST /__mock/slow {ms} makes each sync wait that
+ * long before answering; POST /__mock/reset clears everything back to an
  * Inbox and a Work project; POST /__mock/task plants a task as given (JSON body); POST
  * /__mock/project/<id> changes a project as Todoist's own apps would; GET /__mock/task/<id> shows
  * one as stored, completed and deleted ones included.
@@ -34,9 +35,12 @@ let projects;
 let tasks;
 let log;
 let serial;
+/** How long each sync waits before answering, to test a request still running. */
+let slowMs;
 
 const reset = () => {
   serial = 100;
+  slowMs = 0;
   log = [];
   projects = [
     {
@@ -187,6 +191,8 @@ createServer(async (req, res) => {
   if (url.pathname.startsWith("/__mock/")) {
     if (url.pathname === "/__mock/requests") return send(res, 200, log);
     if (url.pathname === "/__mock/reset") return (reset(), send(res, 200, {}));
+    if (url.pathname === "/__mock/slow" && req.method === "POST")
+      return ((slowMs = JSON.parse(body).ms ?? 0), send(res, 200, {}));
     if (url.pathname === "/__mock/task" && req.method === "POST")
       return send(res, 200, plant(JSON.parse(body)));
     const pm = /^\/__mock\/project\/(.+)$/.exec(url.pathname);
@@ -220,6 +226,7 @@ createServer(async (req, res) => {
     return t && !t.is_deleted ? send(res, 200, t) : send(res, 404, { error: "Task not found" });
   }
   if (req.method === "POST" && path === "sync") {
+    if (slowMs) await new Promise((r) => setTimeout(r, slowMs));
     const commands = JSON.parse(new URLSearchParams(body).get("commands") ?? "[]");
     const sync_status = {};
     const temp_id_mapping = {};
