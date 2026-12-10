@@ -24,7 +24,7 @@
  * (by default it clears the task's date and leaves the task in Todoist); and an event that
  * Todoist cannot hold (a repeating rule it did not make) is refused rather than half-saved.
  */
-import { defaultHow, open, type Cal, type Names } from "./calendar";
+import { defaultHow, open, PENDING, type Cal, type Names } from "./calendar";
 import { etagOf, fromIcs, toIcs, Unfit, type Span } from "./model";
 import { COLOURS, TodoistError, type Project, type Task } from "./todoist";
 import { escapeXml, kid, kids, parseXml, type El } from "./xml";
@@ -566,12 +566,16 @@ const put = async (
   if (ifNoneMatch === "*" && here) return respond(412);
   if (ifMatch && (!here || (ifMatch !== "*" && ifMatch !== here.etag))) return respond(412);
 
-  // An event whose UID is already a task (an app moving it by copy and delete, or saving it
-  // again under another name) is that task, not a second one.
+  // An event whose UID is already a task (an app moving it by copy and delete, saving it again
+  // under another name, or retrying a save) is that task, not a second one.
   let target = here?.task ?? null;
   if (!target) {
-    const id = await cal.idForUid(wanted.uid);
-    target = (id && (await cal.task(id))) || null;
+    const found = await taskForUid(cal, wanted.uid);
+    if (found === "busy")
+      return respond(503, "This event is still being saved. Try again shortly.", {
+        "Retry-After": "5",
+      });
+    target = found;
   }
 
   if (wanted.repeats && !target?.due?.is_recurring)
@@ -592,7 +596,31 @@ const put = async (
     await cal.remember(t.id, { file, uid: wanted.uid });
     return respond(here ? 204 : 201);
   }
-  const made = await cal.create(projectId, change);
+  await cal.claim(wanted.uid);
+  let made: Task;
+  try {
+    made = await cal.create(projectId, change);
+  } catch (e) {
+    await cal.release(wanted.uid);
+    throw e;
+  }
   await cal.remember(made.id, { file, uid: wanted.uid });
   return respond(201);
+};
+
+const WAITS = 8;
+const WAIT_MS = 500;
+
+/**
+ * The open task an event's UID already stands for, or null. If another request is making that
+ * task right now (an app retrying a PUT that timed out on its side), waits up to a few seconds
+ * for it, and says "busy" if it is still not done.
+ */
+const taskForUid = async (cal: Cal, uid: string): Promise<Task | null | "busy"> => {
+  for (let i = 0; (await cal.uidEntry(uid)) === PENDING; i++) {
+    if (i >= WAITS) return "busy";
+    await new Promise((r) => setTimeout(r, WAIT_MS));
+  }
+  const id = await cal.idForUid(uid);
+  return (id && (await cal.task(id))) || null;
 };
