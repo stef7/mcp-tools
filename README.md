@@ -22,6 +22,7 @@ workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications, with member sign-in for paid posts
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
+workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
 workers/mcp-righttoknow/     FOI requests on Right to Know: JSON only, challenged pages behind `full_` tools
 workers/mcp-qon/             Senate questions on notice and estimates questions, from aph.gov.au/qon
