@@ -156,6 +156,28 @@ describe("the fallback", () => {
       `No route could fetch https://example.org/page: ${NO_PROXY}; fallback: fetch failed`,
     );
   });
+
+  it("silent from two networks or more: says the site is most likely down, not blocking", async () => {
+    await expect(
+      egress(unreachable, URL_, {
+        via: ["plain", "unblocker-proxy"],
+        fetch: broken,
+        connect: noSocket,
+      }),
+    ).rejects.toThrow(
+      `No route could fetch https://example.org/page: plain: fetch failed; ${NO_PROXY}. ` +
+        "None of the 2 routes from different networks got any answer from example.org, and a " +
+        "block would have answered (usually 403 or 429), so the site is most likely down or " +
+        "not answering anyone. Try again later.",
+    );
+  });
+
+  it("does not blame the site for the Mac being off", async () => {
+    const err = await egress({ TUNNEL: dead }, URL_, { via: ["tunnel"], fetch: broken }).catch(
+      (e: Error) => e,
+    );
+    expect(String(err)).not.toContain("most likely down");
+  });
 });
 
 describe("a blocked answer", () => {
