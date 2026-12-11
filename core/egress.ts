@@ -215,6 +215,23 @@ const tunnelDown = (route: string, why: string) => {
 const isTimeout = (e: unknown) => e instanceof Error && e.name === "TimeoutError";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/**
+ * Nothing answered at all. When two or more routes from the open internet tried (plain from
+ * Cloudflare, the Unblocker's IPs, an Actor's), they reach the site from different networks, and a
+ * block answers, usually 403 or 429: silence from all of them means the site is down or not
+ * answering anyone, which is worth saying so a caller does not go looking for a block.
+ */
+const noAnswer = (url: string, skipped: string[], unanswered: number) => {
+  const all = `No route could fetch ${url}: ${skipped.join("; ")}`;
+  if (unanswered < 2) return new Error(all);
+  const host = new URL(url).host;
+  return new Error(
+    `${all}. None of the ${unanswered} routes from different networks got any answer from ` +
+      `${host}, and a block would have answered (usually 403 or 429), so the site is most ` +
+      `likely down or not answering anyone. Try again later.`,
+  );
+};
+
 /** Why cf-tunnel-relay is not there to ask, or nothing if it is. Never throws. */
 const unhealthy = async (tunnel: Fetcher, stop: AbortSignal): Promise<string | undefined> => {
   try {
@@ -627,6 +644,8 @@ export const egress = async (
   /** The latest blocked answer, and where its note sits in `skipped`. */
   let blocked: { response: Response; via: Route; at: number } | undefined;
   const order = orderFor(env, opts);
+  /** Routes from the open internet that got no answer at all; the Mac's two are left out. */
+  let unanswered = 0;
   for (const via of order) {
     const route = routes[via];
     if (typeof route === "string") {
@@ -639,6 +658,7 @@ export const egress = async (
     } catch (e) {
       if (!(e instanceof Pass)) throw e;
       skipped.push(e.message);
+      if (via !== "tunnel" && via !== "browser") unanswered++;
       continue;
     }
     const why = blockedBy(response);
@@ -650,7 +670,7 @@ export const egress = async (
   }
   // Plain was named and has had its turn, so asking it again would only get the same answer.
   if (order.includes("plain")) {
-    if (!blocked) throw new Error(`No route could fetch ${url}: ${skipped.join("; ")}`);
+    if (!blocked) throw noAnswer(url, skipped, unanswered);
     skipped.splice(blocked.at, 1);
     return { response: blocked.response, via: blocked.via, skipped };
   }
@@ -659,7 +679,7 @@ export const egress = async (
     response = await plain();
   } catch (e) {
     skipped.push(`fallback: ${e instanceof Error ? e.message : String(e)}`);
-    if (!blocked) throw new Error(`No route could fetch ${url}: ${skipped.join("; ")}`);
+    if (!blocked) throw noAnswer(url, skipped, unanswered + 1);
     // Its note describes the very answer being returned, so it was not skipped.
     skipped.splice(blocked.at, 1);
     return { response: blocked.response, via: blocked.via, skipped };
