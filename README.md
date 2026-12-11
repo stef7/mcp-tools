@@ -1,3 +1,5 @@
+<img width="1280" height="640" alt="mcp-tools" src="https://github.com/user-attachments/assets/53e06fac-70a8-4805-b587-2d1c71df8273" />
+
 # mcp-tools
 
 Cloudflare Workers that speak MCP, in one TypeScript repo.
