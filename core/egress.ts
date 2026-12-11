@@ -2,8 +2,9 @@
  * Getting a URL off the open web past whatever blocks a Cloudflare IP, through whichever routes
  * the caller names, in the order it names them:
  *
- *   smart            the default: plain, then shelvick. Free when the site lets plain in, and
- *                    about $0.001 to $0.01 a page when it does not.
+ *   smart            the default: plain, then unblocker-proxy, then shelvick. Free when the site
+ *                    lets plain in, $0.0015 when the Unblocker gets it, and shelvick only for what
+ *                    the Unblocker cannot get past.
  *   plain            the worker's own `fetch`, from whichever Cloudflare colo ran it. Free.
  *   epctex           epctex/web-fetch-api, a multi-tenant Apify Server Actor: one request in, the
  *                    page out. Tried without a browser ($0.00039), then with one ($0.00079) if the
@@ -11,8 +12,11 @@
  *                    so it is left out of smart. Needs APIFY_TOKEN.
  *   shelvick         shelvick/smart-page-fetcher, an Apify Actor run in this account: plain HTTP,
  *                    then a browser, then a stealth browser on residential IPs, charged only for
- *                    the tier that got the page ($0.0005 to $0.0095 and up). About 5 to 40
- *                    seconds, since it starts a run. Capped per run. Needs APIFY_TOKEN.
+ *                    the tier that got the page ($0.0005 to $0.0095 and up; its browser tier cost
+ *                    $0.0029 for a Right to Know page). About 5 to 40 seconds, since it starts a
+ *                    run. Fetches web pages only: a URL that names a document (.pdf, .docx and so
+ *                    on) is left to other routes, since its browser tiers cannot open one and
+ *                    spend the whole budget finding that out. Capped per run. Needs APIFY_TOKEN.
  *   unblocker-proxy  Apify Proxy's Unblocker, through core/proxy.ts: it routes each request to get
  *                    past bot checks, CAPTCHAs and geo-blocks and picks the country itself. $0.0015
  *                    a request, and a refused one seems to count. The only paid route for a
@@ -28,7 +32,7 @@
  * named route come back instead, and failing that an error.
  *
  * `via` is the order of the named routes: `["tunnel", "smart"]`, or the same as a comma-separated
- * string; `smart` stands for plain then shelvick. Unset, it is the worker's `EGRESS_VIA`, and
+ * string; `smart` stands for plain, unblocker-proxy, shelvick. Unset, it is the worker's `EGRESS_VIA`, and
  * failing that `smart`.
  *
  * The next route is tried when one cannot get an answer at all, or when the answer is one of
@@ -39,6 +43,12 @@
  *
  * The two Actors fetch pages (GET) and send none of the caller's headers: a browser tier with a
  * caller's User-Agent pinned on it looks more like a bot, not less.
+ *
+ * All the routes share one budget, EGRESS_BUDGET_MS from the start, so the whole fits a 60-second
+ * tool call and the last route is not left to time out unseen. Each route waits only as long as
+ * is left (plain at most PLAIN_TIMEOUT_MS for the site to start answering), and shelvick, which
+ * needs a run started and stopped around its own budget, is skipped with that said when too little
+ * is left for it to be worth starting. `tunnel` and `browser` keep their own timeouts.
  */
 
 import { APIFY_PROXY_CA } from "./apify-ca";
@@ -56,7 +66,7 @@ export const ROUTES = [
 export type Route = (typeof ROUTES)[number];
 
 /** What `smart` stands for, and so the order when nothing names one. */
-export const SMART: readonly Route[] = ["plain", "shelvick"];
+export const SMART: readonly Route[] = ["plain", "unblocker-proxy", "shelvick"];
 export const DEFAULT_VIA = SMART;
 
 /** What answered: a named route, or the worker's own fetch after them. */
@@ -140,9 +150,25 @@ export type EgressOptions = {
   connect?: ProxyFetchOptions["connect"];
   /** The certificate the Unblocker trusts; tests replace it. */
   trust?: string;
+
+  /** The time all the routes share, in milliseconds; tests shorten it. */
+  budgetMs?: number;
 };
 
 export type Egress = { response: Response; via: Answered; skipped: string[] };
+
+/** What all the routes share: 55 seconds leaves a 60-second tool call time to hand the page on. */
+export const EGRESS_BUDGET_MS = 55_000;
+/**
+ * How long plain waits for the site to start answering. A site that lets a Cloudflare IP in
+ * answers in a second or two; one that is stalling it is better left to the routes after it.
+ * Only the wait for headers is timed, so a large file that has started arriving is not cut off.
+ */
+const PLAIN_TIMEOUT_MS = 8_000;
+/** Plain is still worth a short try as the fallback when the routes before it used the budget. */
+const PLAIN_FLOOR_MS = 2_000;
+
+const secs = (ms: number) => `${Math.round(ms / 100) / 10}s`;
 
 /** A route that could not serve this URL, and why, in words that go straight into `skipped`. */
 class Pass extends Error {}
@@ -303,10 +329,12 @@ const isRead = (method?: string) => {
 };
 
 /**
- * 25 seconds a try: long enough for most challenges, short enough that a stall leaves the routes
- * after it time to answer inside a 60-second tool call.
+ * At most 25 seconds a try, and never more than is left of the budget: long enough for most
+ * challenges, short enough that a stall leaves the routes after it time to answer.
  */
 const UNBLOCKER_TIMEOUT_MS = 25_000;
+/** Below this, a try (or the second try) is not started: it would only time out. */
+const UNBLOCKER_MIN_MS = 3_000;
 
 const viaUnblocker = async (
   password: string,
@@ -314,8 +342,11 @@ const viaUnblocker = async (
   opts: EgressOptions,
   notes: string[],
   name: string,
+  left: () => number = () => UNBLOCKER_TIMEOUT_MS,
 ) => {
+  if (left() < UNBLOCKER_MIN_MS) throw new Pass(`${name}: only ${secs(left())} left of the budget`);
   const again = isRead(opts.method) || opts.idempotent === true;
+  const canTryAgain = () => again && left() >= UNBLOCKER_MIN_MS;
   const attempt = () =>
     proxyFetch({ ...APIFY_PROXY, password }, url, {
       ...(opts.method && { method: opts.method }),
@@ -323,14 +354,15 @@ const viaUnblocker = async (
       ...(opts.headers && { headers: opts.headers }),
       ...(opts.connect && { connect: opts.connect }),
       trust: opts.trust ?? APIFY_PROXY_CA,
-      timeoutMs: UNBLOCKER_TIMEOUT_MS,
+      timeoutMs: Math.min(UNBLOCKER_TIMEOUT_MS, left()),
     });
   let first: Response;
   try {
     first = await attempt();
-    if (first.status < 400 || !again) return first;
+    if (first.status < 400 || !canTryAgain()) return first;
   } catch (e) {
-    if (!(e instanceof ProxyError) || e.status === 407 || !again) throw unblockerPass(e, name);
+    if (!(e instanceof ProxyError) || e.status === 407 || !canTryAgain())
+      throw unblockerPass(e, name);
     notes.push(`${unblockerPass(e, name).message}; tried again`);
     try {
       return await attempt();
@@ -375,9 +407,16 @@ type EpctexBody = {
   data?: { fetch?: { httpStatusCode?: number; contentType?: string }; raw?: unknown };
 };
 
-const viaEpctex = async (token: string, url: string, get: typeof fetch, notes: string[]) => {
+const viaEpctex = async (
+  token: string,
+  url: string,
+  get: typeof fetch,
+  notes: string[],
+  left: () => number,
+) => {
   for (const js of [false, true]) {
-    const wait = js ? EPCTEX_TIMEOUT_MS.browser : EPCTEX_TIMEOUT_MS.plain;
+    const wait = Math.min(js ? EPCTEX_TIMEOUT_MS.browser : EPCTEX_TIMEOUT_MS.plain, left());
+    if (wait < UNBLOCKER_MIN_MS) throw new Pass(`epctex: only ${secs(wait)} left of the budget`);
     let res: Response;
     try {
       res = await get(EPCTEX_URL, {
@@ -387,7 +426,7 @@ const viaEpctex = async (token: string, url: string, get: typeof fetch, notes: s
         signal: AbortSignal.timeout(wait),
       });
     } catch (e) {
-      throw new Pass(`epctex: ${isTimeout(e) ? `no answer within ${wait / 1000}s` : message(e)}`);
+      throw new Pass(`epctex: ${isTimeout(e) ? `no answer within ${secs(wait)}` : message(e)}`);
     }
     if (!res.ok) {
       const said = (await res.text()).slice(0, 200).replace(/\s+/g, " ");
@@ -418,12 +457,26 @@ const viaEpctex = async (token: string, url: string, get: typeof fetch, notes: s
 export const SHELVICK_URL =
   "https://api.apify.com/v2/acts/shelvick~smart-page-fetcher/run-sync-get-dataset-items";
 /**
- * The Actor's own budget, then a margin for the run to start and stop. A browser fetch has taken
- * it 28 seconds, and with 35 the run gave up before trying; the whole must still fit a 60-second
- * tool call after plain has had its go.
+ * The Actor's own budget: at most 40 seconds, and no more than is left after the routes before it,
+ * less SHELVICK_OVERHEAD_MS for the run to start and stop and the page to be downloaded. A browser
+ * fetch has taken it 28 seconds, and with 35 the run gave up before trying, so with less than
+ * SHELVICK_MIN_MS to spend it is not started at all: only its plain tier could finish, and that is
+ * one more plain fetch from another IP.
  */
 const SHELVICK_BUDGET_MS = 40_000;
-const SHELVICK_TIMEOUT_MS = 48_000;
+const SHELVICK_OVERHEAD_MS = 12_000;
+const SHELVICK_MIN_MS = 15_000;
+
+/** Files a browser downloads rather than shows, so shelvick's browser tiers cannot get them. */
+const DOCUMENT = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|zip)$/i;
+/** The extension `url` names a document by, or undefined for a page. */
+export const documentExtension = (url: string) => {
+  try {
+    return DOCUMENT.exec(decodeURIComponent(new URL(url).pathname))?.[1]?.toLowerCase();
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * The type to hand on for the page. Apify's store serves the page as text/plain, which would keep
@@ -438,14 +491,35 @@ const storedType = (headers: Headers, text: string) => {
 
 type ShelvickItem = {
   status?: string;
+  reason?: string;
+  attempted_tiers?: string[];
   response_status?: number;
   error?: string | null;
   outputs?: { html?: string };
 };
 
-const viaShelvick = async (token: string, url: string, get: typeof fetch) => {
+/** Why the run did not get the page. Its "deferred" says "not attempted" even after trying. */
+const shelvickFailed = (item: ShelvickItem) => {
+  const tiers = item.attempted_tiers?.length ? item.attempted_tiers.join(", ") : undefined;
+  if (item.status === "deferred")
+    return tiers
+      ? `shelvick: ran out of time after trying ${tiers}`
+      : `shelvick: ran out of time before trying${item.reason ? ` (${item.reason})` : ""}`;
+  return `shelvick: ${item.status ?? "no status"}${item.error ? `: ${item.error}` : ""}`;
+};
+
+const viaShelvick = async (token: string, url: string, get: typeof fetch, left: () => number) => {
+  const ext = documentExtension(url);
+  if (ext) throw new Pass(`shelvick: fetches web pages, and this is a .${ext} file`);
+  const budget = Math.min(SHELVICK_BUDGET_MS, left() - SHELVICK_OVERHEAD_MS);
+  if (budget < SHELVICK_MIN_MS)
+    throw new Pass(
+      `shelvick: only ${secs(Math.max(0, left()))} left of the budget, too little to start a run`,
+    );
+  // Apify stops the run 8 seconds after its own budget; the request waits 2 more for the answer.
+  const runTimeout = budget + 8_000;
   const query = new URLSearchParams({
-    timeout: String(SHELVICK_TIMEOUT_MS / 1000),
+    timeout: String(Math.ceil(runTimeout / 1000)),
     memory: "1024",
     maxTotalChargeUsd: "0.07",
   });
@@ -454,16 +528,12 @@ const viaShelvick = async (token: string, url: string, get: typeof fetch) => {
     res = await get(`${SHELVICK_URL}?${query}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        urls: [url],
-        outputs: ["html"],
-        runtime_budget_ms: SHELVICK_BUDGET_MS,
-      }),
-      signal: AbortSignal.timeout(SHELVICK_TIMEOUT_MS + 4_000),
+      body: JSON.stringify({ urls: [url], outputs: ["html"], runtime_budget_ms: budget }),
+      signal: AbortSignal.timeout(runTimeout + 2_000),
     });
   } catch (e) {
     throw new Pass(
-      `shelvick: ${isTimeout(e) ? `no answer within ${SHELVICK_TIMEOUT_MS / 1000}s` : message(e)}`,
+      `shelvick: ${isTimeout(e) ? `no answer within ${secs(runTimeout + 2_000)}` : message(e)}`,
     );
   }
   if (!res.ok) {
@@ -473,11 +543,11 @@ const viaShelvick = async (token: string, url: string, get: typeof fetch) => {
   const items = (await res.json().catch(() => [])) as ShelvickItem[];
   const item = Array.isArray(items) ? items[0] : undefined;
   if (!item) throw new Pass("shelvick: the run returned nothing");
-  if (item.status !== "success" || !item.outputs?.html)
-    throw new Pass(`shelvick: ${item.status ?? "no status"}${item.error ? `: ${item.error}` : ""}`);
+  if (item.status !== "success" || !item.outputs?.html) throw new Pass(shelvickFailed(item));
   let page: Response;
   try {
-    page = await get(item.outputs.html, { signal: AbortSignal.timeout(15_000) });
+    const wait = Math.max(PLAIN_FLOOR_MS, Math.min(15_000, left()));
+    page = await get(item.outputs.html, { signal: AbortSignal.timeout(wait) });
   } catch (e) {
     throw new Pass(`shelvick: the page could not be downloaded from the run: ${message(e)}`);
   }
@@ -498,14 +568,28 @@ export const egress = async (
   const headers = opts.headers ?? {};
   const get = opts.fetch ?? fetch;
   const skipped: string[] = [];
+  const end = Date.now() + (opts.budgetMs ?? EGRESS_BUDGET_MS);
+  const left = () => end - Date.now();
   const method = (opts.method ?? "GET").toUpperCase();
   const pageOnly = method === "GET" ? undefined : `only fetches pages, not ${method}`;
-  const plain = () =>
-    get(url, {
-      headers,
-      ...(method !== "GET" && { method }),
-      ...(opts.body !== undefined && { body: opts.body }),
-    });
+  /** Timed until the site starts answering, not while the body arrives. */
+  const plain = async () => {
+    const wait = Math.max(PLAIN_FLOOR_MS, Math.min(PLAIN_TIMEOUT_MS, left()));
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(new Error(`no answer within ${secs(wait)}`)), wait);
+    try {
+      return await get(url, {
+        headers,
+        signal: stop.signal,
+        ...(method !== "GET" && { method }),
+        ...(opts.body !== undefined && { body: opts.body }),
+      });
+    } catch (e) {
+      throw stop.signal.aborted ? stop.signal.reason : e;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const routes: Record<Route, (() => Promise<Response>) | string> = {
     plain: async () => {
       try {
@@ -517,18 +601,18 @@ export const egress = async (
     epctex: pageOnly
       ? `epctex: ${pageOnly}`
       : env.APIFY_TOKEN
-        ? () => viaEpctex(env.APIFY_TOKEN!, url, get, skipped)
+        ? () => viaEpctex(env.APIFY_TOKEN!, url, get, skipped, left)
         : "epctex: no APIFY_TOKEN",
     shelvick: pageOnly
       ? `shelvick: ${pageOnly}`
       : env.APIFY_TOKEN
-        ? () => viaShelvick(env.APIFY_TOKEN!, url, get)
+        ? () => viaShelvick(env.APIFY_TOKEN!, url, get, left)
         : "shelvick: no APIFY_TOKEN",
     "unblocker-proxy": env.APIFY_PROXY_PASSWORD
-      ? () => viaUnblocker(env.APIFY_PROXY_PASSWORD!, url, opts, skipped, "unblocker-proxy")
+      ? () => viaUnblocker(env.APIFY_PROXY_PASSWORD!, url, opts, skipped, "unblocker-proxy", left)
       : "unblocker-proxy: no APIFY_PROXY_PASSWORD",
-    // parseVia has already put plain and shelvick in its place.
-    smart: "smart: stands for plain, shelvick",
+    // parseVia has already put what it stands for in its place.
+    smart: "smart: stands for plain, unblocker-proxy, shelvick",
     tunnel: pageOnly
       ? `tunnel: ${pageOnly}`
       : env.TUNNEL
