@@ -5,8 +5,8 @@
  * you name a URL and a format, you get that URL in that format. Everything fetched is kept, so
  * `search` can look across whatever you have fetched before without going back to the network.
  *
- * Every download goes out through core/egress.ts — by default the smart route (Apify's
- * Unblocker), then Cloudflare itself as the fallback; `via` picks the routes and their order — and
+ * Every download goes out through core/egress.ts — by default the smart route (plain, then
+ * Apify's Unblocker, then the shelvick Actor), then Cloudflare itself as the fallback; `via` picks the routes and their order — and
  * `egress` offers the same to other workers.
  *
  * Storage (unchanged from the previous version, so existing cached documents still work):
@@ -445,9 +445,10 @@ const Tools = mcpWorker({
               "Routes to try, in order. The next is tried when one cannot connect or the site " +
               "answers 403, 429, 451 or 503 or with a challenge header; after the last, a plain " +
               "fetch from Cloudflare is the fallback, and its answer stands. `smart` (the " +
-              "default): plain, then shelvick. `plain`: that same fetch, as a step of its own. " +
-              "`shelvick`: an Apify Actor that escalates to a browser and then a stealth browser, " +
-              "$0.001-0.01 a page, about 5-40 seconds. `epctex`: an Apify Server Actor, without " +
+              "default): plain, then unblocker-proxy, then shelvick, all within 55 seconds. `plain`: " +
+              "that same fetch, as a step of its own. `shelvick`: an Apify Actor that escalates to " +
+              "a browser and then a stealth browser, $0.001-0.01 a page, about 5-40 seconds, web " +
+              "pages only (not PDF or Word files). `epctex`: an Apify Server Actor, without " +
               "then with a browser, $0.0004-0.0008 a page, free when it fails, though its browser " +
               "can be slow. `unblocker-proxy`: Apify's Unblocker proxy, $0.0015 a request. " +
               "`tunnel`: an Australian home connection, only while that Mac is on. `browser`: the " +
