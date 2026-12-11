@@ -5,7 +5,7 @@ Cloudflare Workers that speak MCP, in one TypeScript repo.
 ```
 core/mcp.ts                  shared plumbing: HTTP MCP endpoint + RPC surface + tool typing
 core/web.ts                  what a worker touching the open web needs: stripHtml, a browser UA
-core/egress.ts               smart (plain, shelvick) / epctex / unblocker-proxy / tunnel / browser, in the order you pick
+core/egress.ts               smart (plain, unblocker-proxy, shelvick) / epctex / unblocker-proxy / tunnel / browser, in the order you pick
 core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONNECT + TLS)
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
@@ -202,8 +202,16 @@ It is free and always there, and its answer stands, whatever it is. Only if it c
 all does the last blocked answer from a named route come back instead. Named as **plain**, the
 same fetch is a step of its own, in the order you put it, and is then not run again at the end.
 
-**smart**, the default, stands for **plain** then **shelvick**: free when the site lets
-Cloudflare in, and a few tenths of a cent when it does not.
+**smart**, the default, stands for **plain**, then **unblocker-proxy**, then **shelvick**: free
+when the site lets Cloudflare in, $0.0015 when the Unblocker gets the page, and shelvick only for
+pages the Unblocker cannot get past. The Unblocker comes before shelvick because it is the cheaper
+of the two once plain is refused (shelvick's browser tier cost $0.0029 for a Right to Know page),
+and because it hands over any file, where shelvick's browser tiers cannot open a PDF.
+
+All the routes share one 55-second budget, so the whole fits a 60-second tool call. plain waits
+at most 8 seconds for the site to start answering; each route after it waits only as long as is
+left; and shelvick is skipped, saying so, when less than 15 seconds would be left for its own
+budget once its run has started. `tunnel` and `browser` keep their own timeouts.
 
 **epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
 Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
@@ -218,8 +226,11 @@ smart.
 Apify Actor run synchronously in this account: plain HTTP, then a browser, then a stealth browser
 on residential IPs, charged only for the tier that got the page ($0.0005, $0.0024, $0.0095 plus
 $0.001 per 100 KB residential, and $0.0005 to start). It starts a run, so 5 to 40 seconds. Every
-run carries `maxTotalChargeUsd` 0.07, the least Apify will start it with, and a 40-second budget;
-with 35 a browser fetch that takes 28 never got started. The raw page comes from a signed link to
+run carries `maxTotalChargeUsd` 0.07, the least Apify will start it with, and a budget of up to
+40 seconds (less when the routes before it have used the time); with 35 a browser fetch that takes
+28 never got started. It is not asked for a URL that names a document (.pdf, .docx, .xlsx and so
+on): a browser downloads those rather than showing them, and the run spent its whole budget
+finding that out before reporting the URL as "not attempted". The raw page comes from a signed link to
 the run's store. Sends none of the caller's headers: with a pinned User-Agent its browser tiers
 were refused where they otherwise got the page.
 

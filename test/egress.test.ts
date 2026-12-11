@@ -3,8 +3,8 @@
  * tunnel, the site (the fallback) and the two Actors are stand-ins; the Unblocker's own behaviour
  * is in proxy.test.ts, so here it is either unconfigured or a proxy that cannot be reached.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { EPCTEX_URL, SHELVICK_URL, egress, resetTunnel } from "../core/egress";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EPCTEX_URL, SHELVICK_URL, documentExtension, egress, resetTunnel } from "../core/egress";
 
 const URL_ = "https://example.org/page";
 const page = (body: string, status = 200, headers: Record<string, string> = {}) =>
@@ -102,7 +102,7 @@ describe("by default", () => {
     expect(got.via).toBe("plain");
     expect(got.response.status).toBe(403);
     // The answer that stands is not listed as skipped.
-    expect(got.skipped).toEqual(["shelvick: no APIFY_TOKEN"]);
+    expect(got.skipped).toEqual([NO_UNBLOCKER, "shelvick: no APIFY_TOKEN"]);
     expect(s.seen).toHaveLength(1);
   });
 });
@@ -642,21 +642,39 @@ describe("unblocker-proxy", () => {
 });
 
 describe("smart", () => {
-  it("stands for plain, then shelvick", async () => {
+  it("stands for plain, then unblocker-proxy, then shelvick", async () => {
     const w = world({
       site: () => page("no", 403),
       shelvick: () => shelvickGot(200),
       stored: () => page("<p>page</p>", 200, { "content-type": "text/html" }),
     });
-    const r = await egress(TOKEN, URL_, { via: "smart", fetch: w.get });
+    const r = await egress({ ...TOKEN, ...unreachable }, URL_, {
+      via: "smart",
+      fetch: w.get,
+      connect: noSocket,
+    });
     expect(r.via).toBe("shelvick");
     expect(await r.response.text()).toBe("<p>page</p>");
-    expect(r.skipped).toEqual(["plain: blocked (HTTP 403)"]);
+    expect(r.skipped).toEqual(["plain: blocked (HTTP 403)", NO_PROXY]);
     expect(w.hosts()).toEqual([
       URL_,
       SHELVICK_URL,
       "https://api.apify.com/v2/key-value-stores/k/records/html-0.html",
     ]);
+  });
+
+  it("never sends a document to shelvick, whose browser tiers cannot open one", async () => {
+    const pdf =
+      "https://www.righttoknow.org.au/request/x/response/1/attach/3/Decision%20Notice.pdf?cookie_passthrough=1";
+    const w = world({ site: () => page("no", 403), shelvick: () => shelvickGot(200) });
+    const r = await egress({ ...TOKEN, ...unreachable }, pdf, {
+      via: "smart",
+      fetch: w.get,
+      connect: noSocket,
+    });
+    expect(r.response.status).toBe(403);
+    expect(r.skipped).toEqual([NO_PROXY, "shelvick: fetches web pages, and this is a .pdf file"]);
+    expect(w.hosts()).toEqual([pdf.split("?")[0]]);
   });
 
   it("can sit among other routes, each still tried once", async () => {
@@ -671,5 +689,87 @@ describe("smart", () => {
     const r = await egress(TOKEN, URL_, { via: "smart", method: "POST", body: "{}", fetch: w.get });
     expect(r.via).toBe("plain");
     expect(w.calls).toHaveLength(1);
+  });
+});
+
+describe("documentExtension", () => {
+  it("reads the path, decoded, and ignores the query", () => {
+    expect(documentExtension("https://a.org/attach/FOI%20Docs.PDF?cookie_passthrough=1")).toBe(
+      "pdf",
+    );
+    expect(documentExtension("https://a.org/x/report.docx")).toBe("docx");
+    expect(documentExtension("https://a.org/request/foo")).toBeUndefined();
+    expect(documentExtension("https://a.org/page?file=x.pdf")).toBeUndefined();
+  });
+});
+
+describe("the budget", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("gives shelvick what is left, less the time to start and stop its run", async () => {
+    const w = world({
+      shelvick: () => shelvickGot(200),
+      stored: () => page("<p>x</p>", 200, { "content-type": "text/html" }),
+    });
+    await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get, budgetMs: 45_000 });
+    const sent = (w.calls[0]!.body as { runtime_budget_ms: number }).runtime_budget_ms;
+    expect(sent).toBeLessThanOrEqual(33_000);
+    expect(sent).toBeGreaterThan(32_000);
+  });
+
+  it("caps shelvick's budget at 40 seconds", async () => {
+    const w = world({
+      shelvick: () => shelvickGot(200),
+      stored: () => page("<p>x</p>", 200, { "content-type": "text/html" }),
+    });
+    await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get });
+    expect((w.calls[0]!.body as { runtime_budget_ms: number }).runtime_budget_ms).toBe(40_000);
+    expect(w.calls[0]!.url).toContain("timeout=48");
+  });
+
+  it("does not start shelvick with too little left, and says so", async () => {
+    const w = world({ shelvick: () => shelvickGot(200), site: () => page("fb") });
+    const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get, budgetMs: 20_000 });
+    expect(r.via).toBe("fallback");
+    expect(r.skipped).toHaveLength(1);
+    expect(r.skipped[0]).toMatch(
+      /^shelvick: only 20s left of the budget, too little to start a run$/,
+    );
+    expect(w.hosts()).toEqual([URL_]);
+  });
+
+  it("stops waiting for plain after 8 seconds, so the routes after it get their turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const get = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === EPCTEX_URL) return epctexSays(200, "page");
+      const signal = init!.signal!;
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason)),
+      );
+    }) as typeof fetch;
+    const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: get });
+    await vi.advanceTimersByTimeAsync(8_000);
+    const r = await got;
+    expect(r.via).toBe("epctex");
+    expect(r.skipped).toEqual(["plain: no answer within 8s"]);
+  });
+});
+
+describe("shelvick, out of time", () => {
+  it('says which tiers it tried, not Apify\'s "not attempted"', async () => {
+    const w = world({
+      shelvick: () =>
+        Response.json([
+          {
+            status: "deferred",
+            reason: "runtime_budget_exhausted",
+            attempted_tiers: ["basic", "js", "basic"],
+            error: "This URL was not attempted before the run's time budget ran out.",
+          },
+        ]),
+      site: () => page("fb"),
+    });
+    const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get });
+    expect(r.skipped).toEqual(["shelvick: ran out of time after trying basic, js, basic"]);
   });
 });
