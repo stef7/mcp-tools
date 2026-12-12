@@ -19,4 +19,4 @@ Use placeholders instead: `example.org`, `example.com`, `you@example.com`,
 to do something on their own sites or account, say what to do in general terms ("save a login for
 each site you edit") and give the specifics in chat, not on GitHub.
 
-Existing examples in the repository that name a real site are being replaced; do not add more.
+Some older examples in the repository still name a real site. Do not add more.
