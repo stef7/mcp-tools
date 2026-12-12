@@ -4,10 +4,14 @@
  * The Content API only ever serves public data: for a members-only or paid post it returns the
  * metadata and an empty `html`. There is no key or token that changes that. The only way to the
  * body is to be signed in as a member and read the page Ghost renders, which is what
- * fullPostText does with the cookies from session.ts.
+ * fullPostText does with a member's two session cookies.
  */
 import { BROWSER_UA, stripHtml as strip, truncate } from "../../../core/web";
-import { cookieHeader, type Session } from "./session";
+
+/** A Ghost member session: the two cookies Ghost sets when a member signs in. */
+export type Session = { cookie: string; sig: string };
+const cookieHeader = (s: Session) =>
+  `ghost-members-ssr=${s.cookie}; ghost-members-ssr.sig=${s.sig}`;
 
 export type Site = { url: string; host: string; key: string };
 export type Post = {

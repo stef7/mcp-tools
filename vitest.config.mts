@@ -10,8 +10,8 @@ export default defineConfig({
         // Stands in for Cloudflare Access, which only exists once deployed. Without it the
         // worker sees nobody signed in and, by design, offers no write tools at all.
         dev: { access: { aud: "test", identity: { email: "me@example.com" } } },
-        // mcp-ghost keeps member sessions here; mcp-wp does not use it.
-        // dav-todoist keeps the names calendar apps gave their events here.
+        // mcp-helios keeps administrators' sessions in SESSIONS; dav-todoist keeps the names
+        // calendar apps gave their events in DAV_MAP.
         kvNamespaces: ["SESSIONS", "DAV_MAP"],
         // mcp-mail's inbox, and the bucket its raw messages and attachments go to.
         d1Databases: ["MAIL_DB"],
