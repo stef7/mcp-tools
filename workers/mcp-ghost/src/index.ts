@@ -2,16 +2,13 @@
  * mcp-ghost — Ghost publications, including the paid posts you subscribe to.
  *
  *   ghost_search_posts    filter by tag, author, date or visibility
- *   ghost_get_post        one post; full text when you are signed in, excerpt when you are not
+ *   ghost_get_post        one post; a gated one comes back as its excerpt
  *   ghost_list_tags       tags with post counts, to find slugs for search_posts
  *   ghost_list_authors    authors with bios and post counts
- *   ghost_login           emails you a sign-in link for a site
- *   ghost_login_complete  hand that link back here to finish signing in
- *   ghost_session_status  who you are signed in as, per site, and what is missing
- *   ghost_sign_out        forget a stored session
  *
- * Sign-in is per person: sessions are stored against the Cloudflare Access email, so each
- * person reads paid posts on their own subscription.
+ * Nobody signs in here, and nothing is stored. The one way to a gated post's body is a member
+ * session an entry of GHOST_SITES may carry (`cookie` and `cookie_sig`), which applies to
+ * everybody on the connector.
  *
  *   POST /?site=https://www.lamestream.com.au   tools drop the `site` argument
  *   POST /                                      tools take `site` on every call
@@ -27,12 +24,12 @@ import {
   formatTags,
   fullPostText,
   markdownish,
+  type Session,
   type Author,
   type Post,
   type Site,
   type Tag,
 } from "./ghost";
-import { capture, forget, load, save, send, whoami, type Session } from "./session";
 
 const SITE = {
   type: "string",
@@ -56,7 +53,7 @@ const readSites = (v: unknown): Record<string, Entry> => {
 
 const entryFor = (host: string, env: Env) => readSites(env.GHOST_SITES)[host];
 
-/** A site needs only its public Content API key; signing in is separate and optional. */
+/** A site needs only its public Content API key. */
 const siteFrom = (raw: string, env: Env): Site => {
   const url = (/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).replace(/\/+$/, "");
   let host: string;
@@ -75,31 +72,12 @@ const siteFrom = (raw: string, env: Env): Site => {
   return { url, host, key };
 };
 
-/**
- * The session to read paid posts with: this person's own first, then the shared cookies an
- * entry may carry from before per-person sign-in existed.
- */
-const sessionFor = async (site: Site, c: Ctx): Promise<Session | null> => {
-  const email = await c.email();
-  if (email) {
-    const mine = await load(c.env.SESSIONS, email, site.host);
-    if (mine) return mine;
-  }
-  const shared = entryFor(site.host, c.env);
+/** The member session GHOST_SITES carries for this site, if it carries one. */
+const sessionFor = (site: Site, env: Env): Session | null => {
+  const shared = entryFor(site.host, env);
   return shared?.cookie && shared.cookie_sig
-    ? { cookie: shared.cookie, sig: shared.cookie_sig, at: 0 }
+    ? { cookie: shared.cookie, sig: shared.cookie_sig }
     : null;
-};
-
-/** Signing in needs somewhere to keep the result, and that means knowing who you are. */
-const whoAmI = async (c: Ctx) => {
-  const email = await c.email();
-  if (!email)
-    throw new Error(
-      "Signing in needs a signed-in identity and none arrived. Turn on Cloudflare Access for " +
-        "this worker; the session is stored against your Access email so it stays yours.",
-    );
-  return email;
 };
 
 const sitesOf = (c: Ctx) => c.params.get("site") ?? c.params.get("ghost");
@@ -109,10 +87,10 @@ export default mcpWorker({
   version,
   info: () => ({
     title: "Ghost",
-    description: "Read Ghost publications, including the paid posts you subscribe to.",
+    description: "Read Ghost publications.",
     instructions:
-      "The Content API returns an empty body for members-only and paid posts; the full text " +
-      "needs a member session, which ghost_login sets up. Ghost has no full-text search — use " +
+      "The Content API returns an empty body for members-only and paid posts, so those come " +
+      "back as an excerpt and there is no signing in here. Ghost has no full-text search — use " +
       "list_tags, then search_posts with a tag.",
   }),
   tools: (c: Ctx): Tools => {
@@ -187,14 +165,14 @@ export default mcpWorker({
 
       get_post: tool({
         description:
-          "Read one post by slug or ID. When you are signed in as a member of that site, this " +
-          "returns the full body of a paid post; otherwise Ghost gives only the excerpt, " +
-          "because its Content API never serves gated content. Use ghost_login to sign in.",
+          "Read one post by slug or ID, in full. A members-only or paid post comes back as its " +
+          "excerpt, because Ghost's Content API never serves gated content and there is no " +
+          "signing in here.",
         input: withSite({
           slug: { type: "string", description: "Post slug from its URL. Preferred over id." },
           id: { type: "string", description: "Ghost post ID." },
         }),
-        async run(args, ctx) {
+        async run(args) {
           const site = resolve(args);
           const slug = args["slug"] as string | undefined;
           const id = args["id"] as string | undefined;
@@ -206,7 +184,7 @@ export default mcpWorker({
           const post = ((data["posts"] ?? []) as Post[])[0];
           if (!post) return "Post not found.";
 
-          const session = await sessionFor(site, ctx);
+          const session = sessionFor(site, c.env);
           const full = post.url ? await fullPostText(post.url, session) : undefined;
           // Reading one post means the whole thing: fall back to the API's body before the
           // excerpt, which is all `search_posts` wants.
@@ -214,10 +192,9 @@ export default mcpWorker({
           if (body) return formatPost(post, body);
           if (post.visibility && post.visibility !== "public") {
             const why = session
-              ? "Your session for this site did not return the body — it has probably lapsed. " +
-                "Run ghost_login again."
-              : "This post is gated and you are not signed in to this site. Run ghost_login to " +
-                "read it in full.";
+              ? "This post is gated, and the member session in GHOST_SITES for this site did " +
+                "not return the body: it has probably lapsed."
+              : "This post is gated, so only its excerpt is available here.";
             return `${formatPost(post)}\n\n[${why}]`;
           }
           return formatPost(post);
@@ -250,136 +227,6 @@ export default mcpWorker({
             include: "count.posts",
           });
           return formatAuthors((data["authors"] ?? []) as Author[]);
-        },
-      }),
-
-      login: tool({
-        description:
-          "Start signing in to a Ghost site, so paid posts can be read in full. Ghost members " +
-          "have no passwords: this asks the site to email a sign-in link to the address given. " +
-          "Open the email, copy the link WITHOUT clicking it, and pass it to " +
-          "ghost_login_complete — the link works once, and clicking it spends it on your " +
-          "browser instead of here.",
-        confirm: "Asks the site to send a sign-in email to that address.",
-        annotations: { readOnlyHint: false, destructiveHint: false },
-        input: withSite(
-          {
-            email: {
-              type: "string",
-              description: "The address your membership of that site is under.",
-            },
-          },
-          ["email"],
-        ),
-        async run(args, ctx) {
-          const site = resolve(args);
-          await whoAmI(ctx); // fail now rather than after the email has gone out
-          const sent = await send(site.url, args["email"] as string);
-          if (!sent.ok)
-            return (
-              `${site.host} refused the sign-in request (${sent.status}). ${sent.body}\n\n` +
-              (sent.hadToken
-                ? ""
-                : "It also has no integrity-token endpoint, so it may be an older Ghost.")
-            );
-          return (
-            `Asked ${site.host} to email a sign-in link to ${args["email"]}.\n\n` +
-            "Ghost answers the same way whether or not that address is a member, so this is not " +
-            "confirmation that an email is coming.\n\n" +
-            "Next: open the email, copy the link WITHOUT clicking it, and pass it to " +
-            "ghost_login_complete. The link is single-use — clicking it first, or a mail " +
-            "scanner following it, spends it."
-          );
-        },
-      }),
-
-      login_complete: tool({
-        description:
-          "Finish signing in: hand over the link from the sign-in email. It is followed here " +
-          "rather than in a browser, and the session it returns is stored against your " +
-          "Cloudflare Access identity, for this site only.",
-        confirm: "Stores a member session for you on this worker.",
-        annotations: { readOnlyHint: false, destructiveHint: false },
-        input: withSite(
-          {
-            link: {
-              type: "string",
-              description: "The whole sign-in URL from the email, tokens and all.",
-            },
-          },
-          ["link"],
-        ),
-        async run(args, ctx) {
-          const site = resolve(args);
-          const email = await whoAmI(ctx);
-          const got = await capture(args["link"] as string);
-          if ("problem" in got) return got.problem;
-          const member = await whoami(site.url, got.session);
-          const session = { ...got.session, ...(member ? { member } : {}) };
-          await save(ctx.env.SESSIONS, email, site.host, session, got.ttl);
-          const days = got.ttl ? Math.round(got.ttl / 86400) : null;
-          return (
-            `Signed in to ${site.host}${member ? ` as ${member}` : ""}, stored for ${email}.\n` +
-            (member
-              ? ""
-              : "Ghost did not confirm the member, so the session may not work — try a paid " +
-                "post and check.\n") +
-            (days ? `The session lasts about ${days} days; sign in again after that.` : "")
-          );
-        },
-      }),
-
-      session_status: tool({
-        description:
-          "Who you are signed in as on each Ghost site, and what is missing. Start here when a " +
-          "paid post comes back as an excerpt.",
-        input: withSite({}),
-        async run(args, ctx) {
-          const email = await ctx.email();
-          const lines = [`Access identity: ${email ?? "none — turn on Cloudflare Access"}`];
-          const configured = Object.keys(readSites(ctx.env.GHOST_SITES));
-          lines.push(
-            `GHOST_SITES: ${configured.length ? configured.join(", ") : "empty or unreadable"}`,
-          );
-          let site: Site | undefined;
-          try {
-            site = resolve(args);
-          } catch (e) {
-            lines.push("", e instanceof Error ? e.message : String(e));
-          }
-          if (site) {
-            lines.push("", `site: ${site.host}`, "content key: set");
-            const mine = email ? await load(ctx.env.SESSIONS, email, site.host) : null;
-            const shared = entryFor(site.host, ctx.env);
-            lines.push(
-              mine
-                ? `your session: stored${mine.member ? ` as ${mine.member}` : ""}, ` +
-                    `signed in ${new Date(mine.at).toISOString().slice(0, 10)}`
-                : "your session: none — run ghost_login",
-            );
-            if (shared?.cookie && shared.cookie_sig)
-              lines.push("shared cookies: present in GHOST_SITES, used when you have no session");
-            lines.push(
-              "",
-              mine || shared?.cookie
-                ? "verdict: paid posts readable"
-                : "verdict: public posts only",
-            );
-          }
-          return lines.join("\n");
-        },
-      }),
-
-      sign_out: tool({
-        description: "Forget your stored session for a site. It does not sign you out elsewhere.",
-        confirm: "Deletes your stored session for that site.",
-        annotations: { readOnlyHint: false, destructiveHint: true },
-        input: withSite({}),
-        async run(args, ctx) {
-          const site = resolve(args);
-          const email = await whoAmI(ctx);
-          await forget(ctx.env.SESSIONS, email, site.host);
-          return `Forgot the session for ${site.host} under ${email}.`;
         },
       }),
     };

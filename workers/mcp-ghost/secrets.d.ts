@@ -6,10 +6,10 @@
  *
  *   { "www.lamestream.com.au": { "key": "79b548ddd5142126203cac8f8f" } }
  *
- * The optional `cookie` and `cookie_sig` on an entry are a shared member session for that site,
- * kept for the sites that had one before per-person sign-in existed. They apply to everybody on
- * the connector, so prefer ghost_login: it gives each person their own session, and reads paid
- * posts on their own subscription rather than on somebody else's.
+ * The optional `cookie` and `cookie_sig` on an entry are a member session for that site (the
+ * values of its `ghost-members-ssr` and `ghost-members-ssr.sig` cookies), which is what lets a
+ * gated post be read in full. They apply to everybody on the connector, and they are a login:
+ * with them in it, make GHOST_SITES a secret rather than a plain variable.
  */
 interface Env {
   GHOST_SITES?: string | Record<string, unknown>;
