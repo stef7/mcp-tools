@@ -4,8 +4,8 @@
 // does — so the credential path is exercised too. "/blog" is a second site with neither plugin.
 import { createServer } from "node:http";
 
-// Two valid logins: the one WP_SITES points at, and one only ever supplied by a login
-// header, so a test can tell which of the two paths actually sent the credential.
+// Two valid logins: the one the tests save on the /login page, and one only ever supplied by a
+// login header, so a test can tell which of the two paths actually sent the credential.
 const LOGINS = ["wp-user:secretpass", "hdr-user:abcdEFGH1234"];
 const AUTH = LOGINS.map((l) => "Basic " + Buffer.from(l).toString("base64"));
 let lastAuth = "";
@@ -255,6 +255,12 @@ createServer(async (req, res) => {
 
   // Which credential the last write arrived with. Test-only; a real WordPress has no such thing.
   if (path === "/__last-auth") return res.writeHead(200).end(lastAuth);
+  // Who a login is, as the /login page asks before saving one. Needs the login, as WordPress does.
+  if (path === "/wp-json/wp/v2/users/me") {
+    if (!authed) return send(res, 401, { code: "rest_not_logged_in", message: "Not logged in." });
+    const user = Buffer.from(req.headers.authorization.slice(6), "base64").toString().split(":")[0];
+    return send(res, 200, { id: 1, name: `Mock ${user}`, slug: user });
+  }
 
   if (path === "/wp-json/" || path === "/wp-json") {
     return send(res, 200, {
