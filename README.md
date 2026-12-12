@@ -22,7 +22,7 @@ workers/mcp-un-docs/         UNISPAL, the UN Digital Library, ODS symbols, Right
 workers/mcp-abc-search/      ABC's Algolia index, transcripts included
 workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
-workers/mcp-ghost/           Ghost publications, with member sign-in for paid posts
+workers/mcp-ghost/           Ghost publications
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
@@ -36,7 +36,7 @@ workers/mcp-nc/              Nextcloud calendars over CalDAV, read and write. It
 workers/dav-todoist/         not MCP: Todoist's scheduled tasks as an editable CalDAV calendar
 workers/mcp-mail/            a private inbox: mail forwarded to one address, kept in D1. Own door
 scripts/mock-wp.mjs          fake WordPress for local testing
-scripts/mock-ghost.mjs       fake Ghost, including the magic-link sign-in
+scripts/mock-ghost.mjs       fake Ghost, gated posts included
 scripts/cf-tunnel-relay.mjs  runs on the Mac at the far end of the tunnel
 scripts/cf-tunnel-relay-menu.swift
                              CF Tunnel Relay.app: menu bar switch that runs the relay and cloudflared
@@ -376,7 +376,7 @@ then everyone on the toolkit's policy can see those tools, and the warning above
 bypassing Access applies.
 
 A bound worker still uses **its own** secrets: `APIFY_TOKEN` lives on `mcp-apify`, `WP_SITES` on
-`mcp-wp`, the Ghost sessions on `mcp-ghost`. The toolkit holds none of them and never sees them.
+`mcp-wp`, `GHOST_SITES` on `mcp-ghost`. The toolkit holds none of them and never sees them.
 
 **A service binding bypasses Access**, which matters for a worker bound from outside this repo.
 It invokes the bound worker directly, so a worker with its own Access policy gets no second gate
@@ -479,32 +479,25 @@ Two differences from `wp/v2`:
   default. Customers, categories, tags, notes and refunds cannot be trashed, so WooCommerce
   refuses to delete them unless `force` is `true`, which deletes them permanently.
 
-## Reading paid Ghost posts
+## Reading Ghost posts
 
-Ghost's Content API never serves gated content: a members-only or paid post comes back with an
-empty `html` whatever key you present. The body only exists in the page Ghost renders for a
-signed-in member, so `mcp-ghost` signs in and reads that.
-
-Ghost members have no passwords, so signing in is a magic link, in two tool calls:
-
-1. `ghost_login` — asks the site to email you a sign-in link.
-2. `ghost_login_complete` — you paste that link back; the worker follows it **itself** and keeps
-   the two cookies Ghost sets in reply.
-
-The link works once. Clicking it first, or a mail scanner following it, spends it on that browser
-instead, and `ghost_login_complete` will say so. Sessions are stored in KV against your Cloudflare
-Access email, so each person reads paid posts on their own subscription. `ghost_session_status`
-says who you are signed in as; `ghost_sign_out` forgets it.
-
-`GHOST_SITES` holds each site's Content API key, which Ghost itself calls safe to expose, so it
+`mcp-ghost` reads a publication through Ghost's Content API. `GHOST_SITES`, set in the dashboard
+on `mcp-ghost`, holds each site's Content API key, which Ghost itself calls safe to expose, so it
 can be a plain variable:
 
 ```json
 { "www.lamestream.com.au": { "key": "79b548ddd5142126203cac8f8f" } }
 ```
 
-An entry may still carry `cookie` and `cookie_sig` for a shared session, used when the person has
-none of their own. Prefer signing in.
+The Content API never serves gated content: a members-only or paid post comes back with an empty
+`html` whatever key you present, so `ghost_get_post` returns its excerpt and says why. Nobody
+signs in through the worker, and it stores nothing.
+
+An entry may carry `cookie` and `cookie_sig`: the values of the `ghost-members-ssr` and
+`ghost-members-ssr.sig` cookies of a browser signed in to that site as a member. With them the
+worker reads the page Ghost renders for that member, so gated posts come back in full, for
+everybody on the connector, until Ghost lets the session lapse (about six months). They are a
+login, so make `GHOST_SITES` a secret rather than a plain variable while it holds any.
 
 ## Running an election on Helios
 
