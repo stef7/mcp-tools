@@ -6,12 +6,19 @@
  * protocol itself, where no identity is involved.
  */
 import { SELF, createExecutionContext, env } from "cloudflare:test";
-import { describe, expect, inject, it } from "vitest";
+import { beforeEach, describe, expect, inject, it } from "vitest";
 import Worker, { sitesInPath } from "../workers/mcp-wp/src/index";
+import { save } from "../workers/mcp-wp/src/logins";
 import { apiFromLink } from "../workers/mcp-wp/src/wp";
 
 const base = inject("mockBase");
 const ME = "me@example.com";
+/** Signed in, but with no saved login anywhere. */
+const NOBODY = "nobody@example.com";
+
+// ME has a login saved for the mock, as if entered on /login. Saved before every test, since
+// the pool rolls storage back between them.
+beforeEach(() => save(env, ME, "localhost", { user: "wp-user", pass: "secretpass" }, "Mock"));
 const site = (host = base) => `?wp=${encodeURIComponent(host)}`;
 
 type Spec = {
@@ -207,7 +214,7 @@ describe("updating many at once", () => {
 });
 
 describe("without a login", () => {
-  // The same mock, reached by an address nobody is listed against in WP_SITES.
+  // The same mock, reached by an address nobody has saved a login for.
   const other = () => site(base.replace("localhost", "127.0.0.1"));
 
   it("offers no write tools at all", async () => {
@@ -218,7 +225,8 @@ describe("without a login", () => {
 
   it("explains itself rather than going quiet", async () => {
     const out = await call("wp_login_status", {}, other());
-    expect(out).toContain("no entry for 127.0.0.1");
+    expect(out).toContain("saved login: none for 127.0.0.1 (you have localhost)");
+    expect(out).toContain("/login");
     expect(out).toContain("verdict: read-only");
   });
 
@@ -372,32 +380,34 @@ describe("the X-Auth-Token header", () => {
   });
 
   it("keeps a password containing colons, equals signs and the like", async () => {
-    const out = await call("wp_login_status", {}, site(), ME, { "x-auth-token": "u:a:b=c;d" });
+    const out = await call("wp_login_status", {}, site(), NOBODY, { "x-auth-token": "u:a:b=c;d" });
     expect(out).toContain("X-Auth-Token: used — user u");
   });
 
-  it("wins over WP_SITES, so the header's own login is the one that is sent", async () => {
+  it("comes second to a saved login, which is the one that is sent", async () => {
     const out = await call(
       "wp_create_posts",
-      { title: "Via header", user_confirmed: true },
+      { title: "Saved first", user_confirmed: true },
       site(),
       ME,
       HDR,
     );
     expect(out).toContain("Created");
     const seen = await fetch(`${base}/__last-auth`).then((r) => r.text());
-    expect(seen).toBe("hdr-user:abcdEFGH1234");
+    expect(seen).toBe("wp-user:secretpass");
   });
 
-  it("leaves WP_SITES in charge when no header is sent", async () => {
+  it("is used when the person has no saved login for the site", async () => {
     const out = await call(
       "wp_create_posts",
-      { title: "Via WP_SITES", user_confirmed: true },
+      { title: "Via header", user_confirmed: true },
       site(),
+      NOBODY,
+      HDR,
     );
     expect(out).toContain("Created");
     const seen = await fetch(`${base}/__last-auth`).then((r) => r.text());
-    expect(seen).toBe("wp-user:secretpass");
+    expect(seen).toBe("hdr-user:abcdEFGH1234");
   });
 
   it("is ignored on a connector for several sites, since one login cannot be everyone's", async () => {
@@ -417,9 +427,12 @@ describe("the X-Auth-Token header", () => {
   });
 
   it("is reported by login_status without the password appearing", async () => {
-    const out = await call("wp_login_status", {}, site(), ME, HDR);
+    const out = await call("wp_login_status", {}, site(), NOBODY, HDR);
     expect(out).toContain("X-Auth-Token: used — user hdr-user");
-    expect(out).toContain("the header wins");
+    expect(out).toContain("verdict: editable");
+    expect(await call("wp_login_status", {}, site(), ME, HDR)).toContain(
+      "the saved login comes first",
+    );
     expect(out).not.toContain("abcd EFGH 1234");
     expect(out).not.toContain("abcdEFGH1234");
   });
@@ -427,7 +440,7 @@ describe("the X-Auth-Token header", () => {
   it("says so when it cannot be read", async () => {
     const out = await call("wp_login_status", {}, site(), ME, { "x-auth-token": "no-colon" });
     expect(out).toContain("unreadable");
-    expect(out).toContain("verdict: editable"); // WP_SITES still covers this one
+    expect(out).toContain("verdict: editable"); // the saved login still covers this one
   });
 
   it("is the only header read: the old ones are gone", async () => {
@@ -613,6 +626,65 @@ describe("WooCommerce", () => {
       { url: base.replace("localhost", "127.0.0.1"), resource: "orders" },
       "",
     );
-    expect(none).toContain("No login configured");
+    expect(none).toContain("No login for 127.0.0.1");
+  });
+});
+
+describe("the /login page", () => {
+  // Access, as it would be in front of the deployed worker, saying ME is signed in.
+  const page = (init?: RequestInit, who: string | null = ME) => {
+    const ctx = createExecutionContext() as ExecutionContext & { access?: unknown };
+    if (who) ctx.access = { getIdentity: async () => ({ email: who }) };
+    return new Worker(ctx, env).fetch(new Request("https://mcp-wp.example/login", init));
+  };
+  const submit = (fields: Record<string, string>, headers: Record<string, string> = {}) =>
+    page({ method: "POST", body: new URLSearchParams(fields), headers });
+  const login = { action: "save", site: base, user: "hdr-user", pass: "abcd EFGH 1234" };
+
+  it("needs Cloudflare Access to say whose logins these are", async () => {
+    const res = await page(undefined, null);
+    expect(res.status).toBe(401);
+    expect(await res.text()).toContain("Cloudflare Access");
+  });
+
+  it("lists what is saved, by site and username, and never a password", async () => {
+    const html = await (await page()).text();
+    expect(html).toContain(ME);
+    expect(html).toContain("<b>localhost</b>");
+    expect(html).toContain("wp-user");
+    expect(html).not.toContain("secretpass");
+  });
+
+  it("checks a login against the site before saving it", async () => {
+    const res = await submit({ ...login, pass: "wrong" });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("did not accept that login");
+  });
+
+  it("replaces the saved login, which the tools then use", async () => {
+    const res = await submit(login);
+    expect(await res.text()).toContain("Saved. localhost is now edited as Mock hdr-user.");
+    await call("wp_create_posts", { title: "Replaced", user_confirmed: true }, site());
+    const seen = await fetch(`${base}/__last-auth`).then((r) => r.text());
+    expect(seen).toBe("hdr-user:abcdEFGH1234");
+  });
+
+  it("keeps it encrypted in KV", async () => {
+    await submit(login);
+    const raw = await env.WP_LOGINS.get(`login:${ME}:localhost`);
+    expect(raw).toMatch(/^v1\./);
+    expect(raw).not.toContain("abcd");
+    expect(raw).not.toContain("hdr-user");
+  });
+
+  it("removes a login, after which the site is read-only", async () => {
+    const html = await (await submit({ action: "remove", site: "localhost" })).text();
+    expect(html).toContain("Removed the login for localhost");
+    expect(await names(site())).not.toContain("wp_create_posts");
+  });
+
+  it("refuses a form posted from another site", async () => {
+    const res = await submit(login, { origin: "https://evil.example" });
+    expect(res.status).toBe(403);
   });
 });

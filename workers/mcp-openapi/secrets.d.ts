@@ -24,8 +24,8 @@ interface Env {
    *
    *   { "you@example.com": { "openai-ads": "OPENAI_ADS_KEY" } }
    *
-   * Then a secret OPENAI_ADS_KEY holds the key. As with WP_SITES in mcp-wp there is no shared
-   * fallback: someone not listed has no stored key, and nor does anyone when Access is off.
+   * Then a secret OPENAI_ADS_KEY holds the key. There is no shared fallback: someone not listed
+   * has no stored key, and nor does anyone when Access is off.
    */
   OPENAPI_KEYS?: string | Record<string, unknown>;
 }

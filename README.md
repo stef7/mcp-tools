@@ -168,7 +168,7 @@ The token has to cover the account rather than a list of Workers: `plan` asks Cl
 each worker exists, and a token scoped to particular Workers answers 403 for one it has never
 heard of — which is every new worker on its first run — so the plan fails and nothing ships. The Worker name in the dashboard must equal `name` in that folder's
 `wrangler.json`. Bindings live in `wrangler.json`; secrets stay in the dashboard (`keep_vars`
-keeps plain variables too, so `WP_SITES` survives a deploy).
+keeps plain variables too, so `GHOST_SITES` survives a deploy).
 
 ## Adding a worker
 
@@ -375,8 +375,8 @@ election, and that policy is also what identifies them to its `/login` page. To 
 then everyone on the toolkit's policy can see those tools, and the warning above about bindings
 bypassing Access applies.
 
-A bound worker still uses **its own** secrets: `APIFY_TOKEN` lives on `mcp-apify`, `WP_SITES` on
-`mcp-wp`, `GHOST_SITES` on `mcp-ghost`. The toolkit holds none of them and never sees them.
+A bound worker still uses **its own** secrets: `APIFY_TOKEN` lives on `mcp-apify`, saved WordPress
+logins on `mcp-wp`, `GHOST_SITES` on `mcp-ghost`. The toolkit holds none of them and never sees them.
 
 **A service binding bypasses Access**, which matters for a worker bound from outside this repo.
 It invokes the bound worker directly, so a worker with its own Access policy gets no second gate
@@ -397,87 +397,44 @@ Point several connectors at the one worker to keep the grouping you want:
 
 ## Editing a site
 
-Reads are open. Writing needs a login, and there are two ways to supply one.
+Reads are open. Writing needs a login: a WordPress username and an **Application Password**
+(Users -> Profile -> Application Passwords), not the account password. There are two places to
+put one, and the first wins.
 
-### Either: a header on the connector
+### First: the `/login` page
+
+Open `https://mcp-wp.<your subdomain>.workers.dev/login` in a browser. It sits behind the same
+Cloudflare Access policy as the worker. Enter the site, the username and the Application
+Password. The worker checks the login against the site, then saves it encrypted in the
+`WP_LOGINS` KV namespace against your Access email and the site's hostname. To replace a
+password, save again; to stop using one, press Remove (and revoke it in WordPress too). The page
+lists what you have saved, never the passwords.
+
+A saved login is used on every connector that reaches `mcp-wp` as you: a single-site connector, a
+connector for several sites, generic mode, and the toolkit. It is never typed into a tool call,
+so it never reaches the model.
+
+**One-time setup:** the worker needs a `LOGIN_KEY` secret, 32 random bytes in base64url, to
+encrypt with. The first time you open `/login` without one, the page shows a fresh value and a
+link to where it goes. Changing `LOGIN_KEY` later makes every saved login unreadable, so each has
+to be saved again.
+
+### Then: a header on the connector
 
 Claude connectors send only header names Anthropic has approved, and `X-Auth-Token` is one every
-connector can use. Put a login in it as `user:application password` and `mcp-wp` uses it.
-Nothing is stored on the worker, and the credential stays with whoever configured that
-connector — so someone can be given write access without a Cloudflare account or an entry in
-anything you maintain. Spaces in the password are fine — WordPress prints them in groups of four
-and they are stripped before the request goes out.
+connector can use. Put a login in it as `user:application password` and `mcp-wp` uses it when you
+have no saved login for that site, or no Access identity at all. Nothing is stored on the worker,
+so someone can be given write access without a Cloudflare account. Spaces in the password are
+fine. Replacing it means editing the connector, which in Claude means removing and adding it
+again, which is why a saved login comes first.
 
 One header is one login, so it is used only on a connector for exactly one site
 (`?wp=apil.au`). On a connector for several sites there is no saying whose login it is, and in
-generic mode it would go to whatever URL a tool call names, so there it is ignored; use
-`WP_SITES` for those. `wp_login_status` says whether the header was used, and why not.
+generic mode it would go to whatever URL a tool call names, so there it is ignored.
 
-A header wins over `WP_SITES`. It also only exists while a person's connector is making the
-request: anything unattended sends no headers, so `WP_SITES` is what a scheduled write would use.
-
-### Or: `WP_SITES`, set in the dashboard on `mcp-wp` under Settings -> Variables and Secrets.
-
-**1. `WP_SITES`, a plain variable** — who may edit what. Readable and editable, because none of it
-is secret. Keyed by Cloudflare Access email, then hostname. `user` is the WordPress login, `pass`
-is the _name of the secret_ holding that login's password:
-
-```json
-{
-  "you@example.com": { "apil.au": { "user": "claude-mcp", "pass": "APIL_CLAUDE" } },
-  "paul@example.com": { "apil.au": { "user": "paul-mcp", "pass": "APIL_PAUL" } }
-}
-```
-
-**2. One secret per login**, named whatever you put in `pass` — here `APIL_CLAUDE` and
-`APIL_PAUL`. The value is a WordPress **Application Password** (Users -> Profile -> Application
-Passwords), not the account password.
-
-Secret names are used exactly as written and never derived from the host or username: sanitising
-those into one identifier would let different pairs collide (`apil.au` + `x_y` and `apil.au-x` +
-`y` produce the same key). Naming them yourself also means the variable shows, at a glance, which
-WordPress user and which secret each site is using.
-
-There is no shared fallback. A site nobody is listed against is read-only, and so is everything if
-Cloudflare Access is off, because then no identity reaches the worker. Access identity does not
-cross service bindings, so the worker facing the browser resolves the email once and passes it on
-with every RPC. Write tools simply do not appear when you have no login for a site, and every one
-of them refuses to run until the caller passes `user_confirmed: true`.
-
-Prefer a dedicated Editor-role WordPress user: application passwords inherit every capability the
-account has and cannot be scoped.
-
-A `get_*` tool returns the post body **exactly as WordPress stores it**, markup and all, because
-reading one is usually the first half of editing it — stripping the HTML and writing it back
-would replace the blocks, links and embeds with plain text. Search results still strip, since a
-400-character preview of raw HTML is mostly angle brackets.
-
-Sites running **The Events Calendar** are detected from their REST namespaces and get event, venue
-and organiser tools that write through `tribe/events/v1`. The plain post tools stand aside for
-those three types, because writing them through `wp/v2` silently drops the dates, venue and cost.
-
-Sites running **WooCommerce** are detected the same way (`wc/v3`) and get `search_wc_*`,
-`get_wc_*`, `create_wc_*`, `update_wc_*` and `delete_wc_*` tools for products, variations,
-product categories, tags and reviews, orders, order notes, refunds, customers and coupons, plus
-`get_wc_endpoint` to read any other route (reports, settings, shipping, system status), and
-`update_wc_endpoint` and `delete_wc_endpoint` to write to any route the site's index says takes
-it: a setting, a shipping zone, a tax rate. Most of those have no trash or history, so a write
-reads the record first and returns it beside the result. Their
-arguments are read from the site's own `wc/v3` index, so a field an extension adds shows up
-without a code change here, and a method a route does not offer gets no tool. The `wp/v2` write
-tools stand aside for products, as they do for events. Generic mode has `search_wc`, `get_wc`,
-`create_wc`, `update_wc`, `delete_wc`, `get_wc_endpoint`, `update_wc_endpoint` and
-`delete_wc_endpoint`, each taking a `url`.
-
-Two differences from `wp/v2`:
-
-- **WooCommerce will not serve anything without a login, reads included**, so none of these tools
-  appear until a login is configured. Use a Shop Manager or Administrator. Either an
-  Application Password or a WooCommerce REST key pair works, in `WP_SITES` or `X-Auth-Token`
-  (`ck_…:cs_…`); a key pair unlocks only the WooCommerce tools, not the `wp/v2` writes.
-- A new product is a **draft** unless you pass a status, because WooCommerce itself publishes by
-  default. Customers, categories, tags, notes and refunds cannot be trashed, so WooCommerce
-  refuses to delete them unless `force` is `true`, which deletes them permanently.
+`wp_login_status` says which login was used, and why the other was not. Write tools simply do not
+appear when there is no login for a site, and every one of them refuses to run until the caller
+passes `user_confirmed: true`.
 
 ## Reading Ghost posts
 

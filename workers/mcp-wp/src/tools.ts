@@ -2,7 +2,7 @@
  * The tools themselves, in two flavours.
  *
  *  site mode    (?wp=apil.au)  one pair of tools per post type the site actually has, named after
- *                              it, plus writes when WP_SITES holds a login for that host
+ *                              it, plus writes when there is a login for that host (see logins.ts)
  *  generic mode (no ?wp=)      a handful of tools that take a `url` and discover at call time
  *
  * Both are generated from what discovery found, so a site with an Events Calendar, WooCommerce or
