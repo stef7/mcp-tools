@@ -260,6 +260,16 @@ describe("the MCP endpoint", () => {
     expect(body.result.serverInfo.name).toBe("mcp-wp");
   });
 
+  it("carries the toolkit's icon in serverInfo, as data URIs that name no domain", async () => {
+    const res = await post({ jsonrpc: "2.0", id: 1, method: "initialize" }, site());
+    const body = (await res.json()) as {
+      result: { serverInfo: { icons: { src: string; mimeType: string }[] } };
+    };
+    const icons = body.result.serverInfo.icons;
+    expect(icons.map((i) => i.mimeType)).toEqual(["image/svg+xml", "image/png"]);
+    expect(icons.every((i) => i.src.startsWith(`data:${i.mimeType};base64,`))).toBe(true);
+  });
+
   it("rejects malformed JSON with a parse error", async () => {
     const res = await SELF.fetch("https://worker/", { method: "POST", body: "{oops" });
     expect(res.status).toBe(400);

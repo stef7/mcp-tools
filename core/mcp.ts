@@ -12,6 +12,7 @@
  * workers, so each can read its own params (mcp-wp reads `?wp=site1,site2`).
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { ICONS } from "./icon";
 
 // ─── JSON Schema -> TypeScript, just the subset MCP tools use ──────────────────────────────────
 export type JSONSchema = {
@@ -421,7 +422,12 @@ export const mcpWorker = (cfg: Config) => {
             return ok({
               protocolVersion: speak(params?.protocolVersion),
               capabilities: { tools: {} },
-              serverInfo: { name: cfg.name, version: cfg.version ?? "0.0.0", ...info },
+              serverInfo: {
+                name: cfg.name,
+                version: cfg.version ?? "0.0.0",
+                icons: ICONS,
+                ...info,
+              },
               ...(instructions && { instructions }),
             });
           }
