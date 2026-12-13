@@ -1,6 +1,7 @@
 /** WordPress: discovery, credentials, and the read/write operations every tool boils down to. */
 import type { Ctx } from "../../../core/mcp";
 import { stripHtml, truncate } from "../../../core/web";
+import { list, load } from "./logins";
 
 // ─── Shapes ────────────────────────────────────────────────────────────────────────────────────
 export type PostType = {
@@ -101,9 +102,6 @@ export type Creds = { user: string; pass: string };
 export type Login = Creds | { problem: string };
 export const usable = (l: Login | null): l is Creds => l !== null && "user" in l;
 
-/** One person's logins: hostname -> the WordPress username and the secret holding its password. */
-type Person = Record<string, { user?: string; pass?: string }>;
-
 /** `user:application password` -> the pair. A username cannot contain a colon; a password can. */
 const pairOf = (text: string): Creds | null => {
   const at = text.indexOf(":");
@@ -151,71 +149,21 @@ export const headerLogin = (base: string, c: Ctx): { creds?: Creds; why: string 
   return { creds, why: `X-Auth-Token: used — user ${creds.user}` };
 };
 
+/**
+ * The login for `base` on this request. A login saved on the /login page comes first, because it
+ * is the one that is easy to replace; the X-Auth-Token header is the fallback, for someone with
+ * no saved login or no Access identity at all.
+ */
 export const credsFor = async (base: string, c: Ctx): Promise<Login | null> => {
-  const fromHeader = headerLogin(base, c).creds;
-  if (fromHeader) return fromHeader;
   const email = await c.email();
-  if (!email || !c.env.WP_SITES) return null;
-  const { people, problem } = readSites(c.env.WP_SITES);
-  if (!people) return { problem: problem ?? "WP_SITES could not be read." };
-  const host = new URL(base).hostname;
-  const entry = people[email]?.[host];
-  if (!entry) return null;
-  if (!entry.user || !entry.pass) {
-    return {
-      problem:
-        `The WP_SITES entry for ${host} under ${email} needs both "user" (the WordPress login) ` +
-        'and "pass" (the name of the secret holding its Application Password).',
-    };
-  }
-  const pass = (c.env as unknown as Record<string, string | undefined>)[entry.pass];
-  if (!pass) {
-    return {
-      problem:
-        `${host} is configured for ${entry.user}, but there is no secret named ${entry.pass}. ` +
-        "Add it, or correct the `pass` name in WP_SITES.",
-    };
-  }
-  return { user: entry.user, pass };
-};
-
-/**
- * Why some JSON would not parse, in terms you can act on. Smart quotes are the usual culprit:
- * anything that autocorrects text turns " into a curly pair that JSON.parse rejects.
- */
-/**
- * WP_SITES as an object, however the dashboard stored it. A variable can be typed Text or JSON:
- * a JSON-typed one arrives already parsed, and parsing it again would fail.
- */
-const readSites = (v: unknown): { people?: Record<string, Person>; problem?: string } => {
-  if (v && typeof v === "object") return { people: v as Record<string, Person> };
-  if (typeof v !== "string") return { problem: `WP_SITES is a ${typeof v}, which cannot be read.` };
-  try {
-    return { people: JSON.parse(v) };
-  } catch (e) {
-    return { problem: `WP_SITES is not valid JSON — it ${whyNotJson(v, e)}` };
-  }
-};
-
-const whyNotJson = (raw: string, e: unknown) => {
-  const curly = /[\u201C\u201D\u2018\u2019]/.exec(raw);
-  const detail = e instanceof Error ? e.message : String(e);
-  if (curly) {
-    return (
-      `contains a curly quote (${curly[0]}) at position ${curly.index}. Something autocorrected ` +
-      'the text. Replace every " and \u2019 with straight ASCII quotes and save again.'
-    );
-  }
-  if (/,\s*[}\]]/.test(raw)) return `has a trailing comma before a closing brace. ${detail}`;
-  if (!raw.trim().startsWith("{")) {
-    return `does not start with "{" — it begins "${raw.trim().slice(0, 20)}". ${detail}`;
-  }
-  return detail;
+  const saved = email ? await load(c.env, email, new URL(base).hostname) : null;
+  if (saved && usable(saved)) return saved;
+  return headerLogin(base, c).creds ?? saved;
 };
 
 /**
  * A plain-language account of whether this connector can edit `base`, and what is missing if it
- * cannot. Names the secret it looked for but never its value, and never another person's email.
+ * cannot. Never a password and never the raw header: only whether a login was usable, and as whom.
  */
 export const loginReport = async (base: string, c: Ctx): Promise<string> => {
   const host = new URL(base).hostname;
@@ -224,58 +172,37 @@ export const loginReport = async (base: string, c: Ctx): Promise<string> => {
     `site: ${host}`,
     `signed in as: ${email ?? "(nobody — Cloudflare Access is off)"}`,
   ];
-
-  // Never the password, and never the raw header: only whether it was usable, and as whom.
-  const { creds: fromHeader, why } = headerLogin(base, c);
-  lines.push(why);
-  if (fromHeader) lines.push("(the header wins, so WP_SITES is not consulted)");
-
-  if (!c.env.WP_SITES) lines.push("WP_SITES: not set");
-  else {
-    const { people, problem } = readSites(c.env.WP_SITES);
-    if (problem) lines.push(`WP_SITES: ${problem}`);
-    if (people) {
-      const mine = email ? people[email] : undefined;
-      const others = Object.keys(people).filter((k) => k !== email).length;
-      lines.push(
-        `WP_SITES: valid, ${Object.keys(people).length} identity/identities` +
-          (others ? ` (${others} not you)` : ""),
-      );
-      if (!email) lines.push("no identity, so no entry can be matched");
-      else if (!mine) lines.push(`no entry for ${email} — check it matches your Access email`);
-      else {
-        lines.push(`your hosts: ${Object.keys(mine).join(", ") || "(none)"}`);
-        const entry = mine[host];
-        if (!entry) lines.push(`no entry for ${host} — check the spelling, including any "www."`);
-        else if (!entry.user || !entry.pass)
-          lines.push(`entry for ${host} is missing user or pass`);
-        else {
-          const set = (c.env as unknown as Record<string, unknown>)[entry.pass] !== undefined;
-          lines.push(`entry for ${host}: user ${entry.user}, password from secret ${entry.pass}`);
-          lines.push(`secret ${entry.pass}: ${set ? "set" : "NOT SET — add it, or fix the name"}`);
-        }
-      }
-    }
-  }
+  const saved = email ? await load(c.env, email, host) : null;
+  if (!email) lines.push("saved login: none can be matched without an identity");
+  else if (!saved) {
+    const hosts = (await list(c.env, email)).map((s) => s.host);
+    lines.push(
+      `saved login: none for ${host}` +
+        (hosts.length ? ` (you have ${hosts.join(", ")})` : "") +
+        " — add one on this worker's /login page",
+    );
+  } else if (usable(saved)) lines.push(`saved login: used — user ${saved.user}`);
+  else lines.push(`saved login: ${saved.problem}`);
+  const header = headerLogin(base, c);
+  lines.push(
+    saved && usable(saved) && header.creds
+      ? "X-Auth-Token: sent, but the saved login comes first"
+      : header.why,
+  );
   const login = await credsFor(base, c);
-  lines.push("", usable(login) ? "verdict: editable" : `verdict: read-only`);
-  if (login && !usable(login)) lines.push(login.problem);
+  lines.push("", usable(login) ? "verdict: editable" : "verdict: read-only");
   return lines.join("\n");
 };
 
 /** Explains what to add when a write is attempted on a site this person has no login for. */
 export const needsLogin = (base: string, email?: string) => {
   const host = new URL(base).hostname;
-  if (!email)
-    return (
-      `Editing needs a signed-in identity and none arrived, so ${host} is read-only. ` +
-      "Turn on Cloudflare Access for this worker."
-    );
-  return (
-    `No login configured for ${host} under ${email}, so it is read-only. Add it to the WP_SITES ` +
-    `variable as {"${email}": {"${host}": {"user": "your-wp-username", "pass": "PICK_A_NAME"}}}, ` +
-    "then add a secret called PICK_A_NAME holding that user's Application Password."
-  );
+  return email
+    ? `No login for ${host} under ${email}, so it is read-only. Save one on this worker's ` +
+        "/login page (a WordPress username and Application Password), then try again."
+    : `No login for ${host} and no signed-in identity, so it is read-only. Turn on Cloudflare ` +
+        "Access for this worker and save a login on its /login page, or put " +
+        '"user:application password" in the connector\'s X-Auth-Token header.';
 };
 
 // ─── HTTP ──────────────────────────────────────────────────────────────────────────────────────
@@ -319,7 +246,7 @@ export const apiError = (url: string, res: Response, body: unknown, text: string
   const said = e.message ? `${e.message}${e.code ? ` (${e.code})` : ""}` : text.slice(0, 300);
   const hint =
     res.status === 401
-      ? " — check the username and Application Password in WP_SITES."
+      ? " — the saved login was refused: replace it on this worker's /login page."
       : res.status === 403
         ? " — the user lacks the capability for this. An Editor role is usually enough."
         : res.status === 404
