@@ -20,3 +20,12 @@ to do something on their own sites or account, say what to do in general terms (
 each site you edit") and give the specifics in chat, not on GitHub.
 
 Some older examples in the repository still name a real site. Do not add more.
+
+## Writing on GitHub
+
+Don't hard-wrap sentences in prose in pull request descriptions, issue bodies, issue comments or review comments.
+GitHub renders each newline in those fields as a line break, so text wrapped at a column width comes out ragged.
+Write one sentence per line instead, however long that line gets, and check the rendered result after posting.
+This gives each sentence equal emphasis by starting at the left margin, and balances GitHub's hard-wrap behaviour against long lines being awkward in some text editors.
+This applies to bodies passed via `--body`, `--body-file`, or a heredoc just as much as to text typed into the web UI.
+Hard-wrapping markdown files committed to a repository is a different matter and stays fine.
