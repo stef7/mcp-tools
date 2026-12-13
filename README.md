@@ -105,6 +105,24 @@ Rules the core enforces so nothing needs a mapping table:
 
 Tools named `create_*`, `update_*` and `delete_*` change the live site. See **Editing a site**.
 
+### The connector's icon
+
+Claude does not use the icon a server sends. It asks Google's favicon service about the
+connector URL's domain, taken as the last two labels of the host: `toolkit.example.org` looks up
+`example.org`, and every `*.workers.dev` URL looks up `workers.dev` and gets Cloudflare's icon. It
+looks once, when the connector is added.
+
+So to show the toolkit's icon (a gear holding an eye in the colours of the flag, in
+`core/icon.ts`):
+
+1. Serve the workers from subdomains of a domain you own, such as `toolkit.example.org`.
+2. In the Cloudflare dashboard, give the `site-icon` worker a route for that domain's root,
+   `example.org/*`. It serves a one-page site with the icon and nothing else.
+3. Remove each connector in Claude and add it again with its new URL.
+
+Every connector under that domain shows the same icon. `serverInfo.icons` carries it too, for
+clients that read it.
+
 ## Local development
 
 ```sh
