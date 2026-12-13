@@ -24,9 +24,11 @@ Some older examples in the repository still name a real site. Do not add more.
 ## Write for any agent
 
 Write for any coding agent, not only Claude.
-Shared rules and notes go in `AGENTS.md`, which most agents read, and `CLAUDE.md` only imports it.
+Shared rules and notes go in `AGENTS.md`, which most agents read.
+Don't commit a `CLAUDE.md` or any other one-tool instruction file: `.gitignore` blocks `CLAUDE.md`, so Claude Code falls back to `AGENTS.md`.
 In instructions, docs, settings and scripts, say "agent" rather than "Claude", and make a rule or guard work for any agent where it can.
 Name a specific tool only where something really applies to that tool alone, such as a commit trailer or a tool's own settings file.
+Don't make the owner depend on one agent or vendor: keep setup, scripts and guards usable by any agent, or by a person working alone, and explain what you did well enough that they could do it next time.
 
 ## Writing on GitHub
 
