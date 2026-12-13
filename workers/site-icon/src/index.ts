@@ -23,7 +23,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 </head><body>${ICON_SVG}</body></html>`;
 
 export default {
-  fetch(req: Request): Response {
+  fetch(req) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     }
