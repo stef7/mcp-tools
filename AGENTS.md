@@ -21,6 +21,13 @@ each site you edit") and give the specifics in chat, not on GitHub.
 
 Some older examples in the repository still name a real site. Do not add more.
 
+## Write for any agent
+
+Write for any coding agent, not only Claude.
+Shared rules and notes go in `AGENTS.md`, which most agents read, and `CLAUDE.md` only imports it.
+In instructions, docs, settings and scripts, say "agent" rather than "Claude", and make a rule or guard work for any agent where it can.
+Name a specific tool only where something really applies to that tool alone, such as a commit trailer or a tool's own settings file.
+
 ## Writing on GitHub
 
 Don't hard-wrap sentences in prose in pull request descriptions, issue bodies, issue comments or review comments.
