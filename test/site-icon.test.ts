@@ -10,7 +10,12 @@ describe("site-icon", () => {
     const res = get("/");
     expect(res.headers.get("content-type")).toContain("text/html");
     const html = await res.text();
-    for (const href of ["/favicon.ico", "/favicon.svg", "/icon-192.png", "/apple-touch-icon.png"]) {
+    for (const href of [
+      "/favicon.ico",
+      "/favicon.svg",
+      "/favicon.192.png",
+      "/favicon.apple-touch.png",
+    ]) {
       expect(html).toContain(`href="${href}"`);
     }
   });
@@ -18,8 +23,9 @@ describe("site-icon", () => {
   it.each([
     ["/favicon.ico", "image/x-icon", [0, 0, 1, 0]],
     ["/favicon.png", "image/png", [0x89, 0x50, 0x4e, 0x47]],
-    ["/icon-192.png", "image/png", [0x89, 0x50, 0x4e, 0x47]],
+    ["/favicon.192.png", "image/png", [0x89, 0x50, 0x4e, 0x47]],
     ["/apple-touch-icon.png", "image/png", [0x89, 0x50, 0x4e, 0x47]],
+    ["/favicon.apple-touch.png", "image/png", [0x89, 0x50, 0x4e, 0x47]],
   ])("serves %s as %s", async (path, type, magic) => {
     const res = get(path);
     expect(res.status).toBe(200);
