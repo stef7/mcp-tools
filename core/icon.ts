@@ -33,19 +33,46 @@ export const ICONS = [
 
 const bytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-const FILES: Record<string, () => { body: BodyInit; type: string }> = {
-  "/favicon.ico": () => ({ body: bytes(ICO), type: "image/x-icon" }),
-  "/favicon.svg": () => ({ body: ICON_SVG, type: "image/svg+xml" }),
-  "/favicon.png": () => ({ body: bytes(PNG_32), type: "image/png" }),
-  "/icon-192.png": () => ({ body: bytes(PNG_192), type: "image/png" }),
-  "/apple-touch-icon.png": () => ({ body: bytes(PNG_APPLE), type: "image/png" }),
-};
+/** One icon as the files a favicon service looks for: the SVG source and its renders, base64. */
+export interface IconSet {
+  svg: string;
+  png32: string;
+  png192: string;
+  /** 180 × 180 on white, with a margin. */
+  pngApple: string;
+  /** 16, 32 and 48 px, each stored as a PNG. */
+  ico: string;
+}
 
-/** The icon file a path names, or null. Cached for a day: favicon services re-check rarely. */
-export function iconResponse(path: string): Response | null {
-  const file = FILES[path];
-  if (!file) return null;
-  const { body, type } = file();
+/** The toolkit's own icon, the one every worker uses. */
+export const TOOLKIT_ICON = {
+  svg: ICON_SVG,
+  png32: PNG_32,
+  png192: PNG_192,
+  pngApple: PNG_APPLE,
+  ico: ICO,
+} as const satisfies IconSet;
+
+const FILES = {
+  "/favicon.ico": (set) => ({ body: bytes(set.ico), type: "image/x-icon" }),
+  "/favicon.svg": (set) => ({ body: set.svg, type: "image/svg+xml" }),
+  "/favicon.png": (set) => ({ body: bytes(set.png32), type: "image/png" }),
+  "/favicon.192.png": (set) => ({ body: bytes(set.png192), type: "image/png" }),
+  "/favicon.apple-touch.png": (set) => ({ body: bytes(set.pngApple), type: "image/png" }),
+  // The path iPhones try when a page links no Apple icon. Every other path starts `/favicon`, so
+  // one `/favicon*` route sends a site's icons here.
+  "/apple-touch-icon.png": (set) => ({ body: bytes(set.pngApple), type: "image/png" }),
+} as const satisfies Record<string, (set: IconSet) => { body: BodyInit; type: string }>;
+
+const isIconPath = (path: string): path is keyof typeof FILES => Object.hasOwn(FILES, path);
+
+/**
+ * The file of an icon (the toolkit's unless another is given) that a path names, or null. Cached
+ * for a day: favicon services re-check rarely.
+ */
+export function iconResponse(path: string, set: IconSet = TOOLKIT_ICON) {
+  if (!isIconPath(path)) return null;
+  const { body, type } = FILES[path](set);
   return new Response(body, {
     headers: { "content-type": type, "cache-control": "public, max-age=86400" },
   });
