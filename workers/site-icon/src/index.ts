@@ -11,31 +11,52 @@
  * the domain is the owner's and this repository is public. Every connector on a subdomain of it
  * then shows this icon, once each connector is removed and added again (Claude looks it up when a
  * connector is added).
+ *
+ * A host can be given another icon from `other-icons/` instead. `ICON_HOSTS`, a JSON variable set
+ * on the worker in the dashboard, maps part of a host name to an icon's name there, such as
+ * `{"docs.": "folders"}`. The first entry whose text appears in the host name wins; with no match,
+ * or no `ICON_HOSTS`, the toolkit's icon is served.
  */
-import { ICON_SVG, iconResponse } from "../../../core/icon";
+import { type IconSet, TOOLKIT_ICON, iconResponse } from "../../../core/icon";
+import { OTHER_ICONS, isOtherIcon } from "./other-icons";
 
-const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+interface Env {
+  /** Part of a host name → the name of an icon in `other-icons/`. */
+  ICON_HOSTS?: Record<string, unknown>;
+}
+
+/** The icon for a host: the first `ICON_HOSTS` entry it contains, else the toolkit's. */
+export function iconFor(host: string, iconHosts: unknown) {
+  if (typeof iconHosts !== "object" || iconHosts === null) return TOOLKIT_ICON;
+  for (const [part, name] of Object.entries(iconHosts)) {
+    if (part && host.includes(part) && isOtherIcon(name)) return OTHER_ICONS[name];
+  }
+  return TOOLKIT_ICON;
+}
+
+const page = (svg: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Toolkit</title>
 <link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fff}svg{width:min(40vmin,240px)}</style>
-</head><body>${ICON_SVG}</body></html>`;
+<link rel="icon" href="/favicon.192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/favicon.apple-touch.png">
+<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#fff}svg{width:50vmin}</style>
+</head><body>${svg}</body></html>`;
 
 export default {
-  fetch(req) {
+  fetch(req, env: Env) {
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
     }
-    const { pathname } = new URL(req.url);
+    const { hostname, pathname } = new URL(req.url);
+    const icon = iconFor(hostname, env.ICON_HOSTS);
     if (pathname === "/") {
-      return new Response(PAGE, {
+      return new Response(page(icon.svg), {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "public, max-age=3600",
         },
       });
     }
-    return iconResponse(pathname) ?? new Response("Not found", { status: 404 });
+    return iconResponse(pathname, icon) ?? new Response("Not found", { status: 404 });
   },
-} satisfies ExportedHandler;
+} satisfies ExportedHandler<Env>;
