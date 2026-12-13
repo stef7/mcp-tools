@@ -12,13 +12,14 @@ export default defineConfig({
         dev: { access: { aud: "test", identity: { email: "me@example.com" } } },
         // mcp-helios keeps administrators' sessions in SESSIONS; dav-todoist keeps the names
         // calendar apps gave their events in DAV_MAP.
-        kvNamespaces: ["SESSIONS", "DAV_MAP"],
+        // mcp-wp keeps saved logins in WP_LOGINS.
+        kvNamespaces: ["SESSIONS", "DAV_MAP", "WP_LOGINS"],
         // mcp-mail's inbox, and the bucket its raw messages and attachments go to.
         d1Databases: ["MAIL_DB"],
         r2Buckets: ["MAIL_FILES"],
         bindings: {
-          WP_SITES: { "me@example.com": { localhost: { user: "wp-user", pass: "LOCAL_PASS" } } },
-          LOCAL_PASS: "secretpass",
+          // mcp-wp's key for saved logins: 32 bytes, base64url. Tests save their own logins.
+          LOGIN_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
           MAIL_READERS: "me@example.com",
           MAIL_ALLOWED_FROM: "me@proton.me, @proton.me",
           // The fake Todoist that test/global-setup.ts starts.
