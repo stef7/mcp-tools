@@ -8,3 +8,6 @@ bundles/
 
 # Agent notes live in AGENTS.md. Claude Code reads it only while no CLAUDE.md exists.
 CLAUDE.md
+
+# Private values for scripts/check-identity.mjs: one a line. Never committed.
+.identity-denylist

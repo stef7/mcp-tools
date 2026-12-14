@@ -8,7 +8,7 @@
 const DEFAULT_BASE = "https://data.gov.au/data";
 /** The ACNC main register: https://data.gov.au/data/dataset/acnc-register */
 export const ACNC = "8fb32972-24e9-4c95-885e-7140be51be8a";
-const UA = "datagov-mcp/1.0 (+https://workers.dev)";
+const UA = "datagov-mcp/1.0";
 
 export type Field = { id: string; type: string };
 export type Records = Record<string, unknown>[];

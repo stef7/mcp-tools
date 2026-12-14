@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+// Refuses a commit message that would identify the owner. Rules: scripts/identity.mjs.
+// Turned on by `npm install` (scripts/install-hooks.mjs); `git commit --no-verify` skips it.
+process.argv.push(`--message=${process.argv[2]}`);
+import("../scripts/check-identity.mjs").catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

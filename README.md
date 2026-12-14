@@ -54,6 +54,8 @@ scripts/vendor-printify-spec.mjs
 scripts/apify-tls-probe.mjs  checks HTTPS through the real Unblocker the way the Worker does it
 scripts/apify-trust-anchor.py
                              rebuilds core/apify-ca.ts from certificates Unblocker presented
+scripts/check-identity.mjs   `npm run lint`: fails if code or a change would identify the owner
+scripts/identity.mjs         its rules; .githooks/pre-commit runs it on every commit
 ```
 
 ## A worker is a tools object

@@ -4,7 +4,7 @@
  * and Memento TimeGate hands back the Wayback homepage for out-of-range dates, so neither is
  * used — `nearest_capture` replaces both.
  */
-export const UA = "WaybackMCP/3.0 (Cloudflare Worker; +https://archive.org)";
+export const UA = "WaybackMCP/3.0 (Cloudflare Worker)";
 export const CDX = "https://web.archive.org/cdx/search/cdx";
 export const TIMEMAP = "https://web.archive.org/web/timemap/json";
 
