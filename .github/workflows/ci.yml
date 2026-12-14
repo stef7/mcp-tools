@@ -71,7 +71,15 @@ jobs:
             const pr = context.payload.pull_request;
             const found = [
               ...check({ path: "title", lines: numbered(pr.title ?? ""), denylist, prose: true }),
-              ...check({ path: "description", lines: numbered(pr.body ?? ""), denylist, prose: true }),
+              // The agent attribution marker names the PR author's login, which the PR already shows.
+              ...check({
+                path: "description",
+                lines: numbered(pr.body ?? "").filter(
+                  (l) => !/^<!-- claude-projects-attribution: \{"github_login":"[\w-]+"\} -->$/.test(l.text.trim()),
+                ),
+                denylist,
+                prose: true,
+              }),
             ];
             for (const f of found) core.error(`${f.path}, line ${f.line}: ${f.rule}: ${f.message}`);
             if (found.length) core.setFailed(`${found.length} place(s) in this pull request's text would identify the owner.`);
