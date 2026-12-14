@@ -21,6 +21,29 @@ each site you edit") and give the specifics in chat, not on GitHub.
 
 Some older examples in the repository still name a real site. Do not add more.
 
+## Never identify the owner in what the workers send
+
+Every request a worker makes reaches a site the owner does not control, and may be logged there.
+Nothing in a request may identify the owner: not in a User-Agent or any other header, a query
+string, a body, or an error report sent elsewhere. That rules out their GitHub login, a link to
+their account or to this repository, their name, an email address, and their own domains.
+
+- A User-Agent is a tool name and version, such as `mcp-example/1.2`, or a browser's own string.
+  Never add the `(+https://…)` contact link that crawler etiquette suggests: a public link still
+  ties every request to a person.
+- The same goes for test fixtures and examples: use `example.org`, `you@example.com`.
+
+`npm run lint` (scripts/check-identity.mjs) enforces this. It runs on every commit through
+`.githooks/pre-commit` and `.githooks/commit-msg` (switched on by `npm install`), on every pull
+request (its title and description too), and on every push to `main` before anything deploys. It checks for the owner's login, real email addresses, and
+User-Agents with a link or address in them. The owner's private values (full name, personal
+addresses, domains) are never written here: they come from the `IDENTITY_DENYLIST` secret in CI,
+and locally from a git-ignored `.identity-denylist` file, one value a line. The check reports a
+match by its entry number, never its value, and CI masks each value in the logs.
+
+Don't get around a finding with `--no-verify` or by loosening a rule; fix the line. If a rule
+is wrong, say so to the owner.
+
 ## Write for any agent
 
 Write for any coding agent, not only Claude.
