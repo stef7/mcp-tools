@@ -49,6 +49,26 @@ export const unispalSlug = (input: string) => {
   return slug && /^[\w.~%-]+$/.test(slug) ? slug : null;
 };
 
+/**
+ * Where a document lives: a node ID (`47845`) goes to `/node/47845`, which Drupal serves
+ * directly; anything else must be a slug or a link to one.
+ */
+export const unispalDocPath = (input: string) => {
+  const n = input.trim().match(/^(?:.*\/node\/)?(\d+)\/?$/)?.[1];
+  if (n) return `node/${n}`;
+  const slug = unispalSlug(input);
+  return slug ? `document/${slug}` : null;
+};
+
+/**
+ * What only the site's read-only REST output (`?_format=hal_json`) has: the node ID and the UN
+ * symbol. Its terms are bare links, so names and IDs still come from the HTML page.
+ */
+export const parseUnispalRest = (json: unknown) => {
+  const d = (json ?? {}) as { nid?: { value?: number }[]; uw_symbol?: { value?: string }[] };
+  return { node_id: d.nid?.[0]?.value ?? null, symbol: d.uw_symbol?.[0]?.value?.trim() || null };
+};
+
 /** The term ID a search-filter link carries, e.g. `?field_document_source[]=714` -> 714. */
 const termIdIn = (href: string) => {
   const m = decodeURIComponent(href.replace(/&amp;/g, "&")).match(/\[\d*\]=(\d+)/);
@@ -169,7 +189,9 @@ export const parseUnispalDocument = async (html: string) => {
     ),
   ];
   const content = toMarkdown(body);
+  const path = html.match(/<article[^>]*about="([^"]*\/document\/[^"]+)"/)?.[1];
   return {
+    slug: path ? unispalSlug(path) : null,
     title: text(title),
     date: date.match(/datetime="(\d{4}-\d{2}-\d{2})/)?.[1] ?? null,
     categories: termsIn(category),
