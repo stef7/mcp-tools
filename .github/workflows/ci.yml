@@ -71,15 +71,12 @@ jobs:
             const owner = context.repo.owner;
             const found = [
               ...check({ path: "title", lines: numbered(pr.title ?? ""), owner, denylist, prose: true }),
-              // The description alone may name the owner's login: it carries the agent attribution
-              // marker, on a page that shows its author anyway.
               ...check({
                 path: "description",
                 lines: numbered(pr.body ?? ""),
                 owner,
                 denylist,
                 prose: true,
-                allowOwner: true,
               }),
             ];
             for (const f of found) core.error(`${f.path}, line ${f.line}: ${f.rule}: ${f.message}`);
