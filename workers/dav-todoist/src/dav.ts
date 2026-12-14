@@ -127,7 +127,7 @@ type Obj = { task: Task; names: Names; ics: string; etag: string; span: Span };
 const view = async (cal: Cal, task: Task): Promise<Obj> => {
   const names = await cal.names(task.id);
   const span = cal.span(task);
-  const ics = toIcs(task, span, { uid: names.uid });
+  const ics = toIcs(task, span, { uid: names.uid }, cal.tz);
   return { task, names, span, ics, etag: await etagOf(ics) };
 };
 const objects = async (cal: Cal, project: string) =>
@@ -273,7 +273,7 @@ export const handleDav = async (request: Request, env: Env): Promise<Response> =
     );
   let cal: Cal;
   try {
-    cal = await open(token, env);
+    cal = await open(token, env, env.DAV_TIMEZONE);
   } catch (e) {
     if (e instanceof TodoistError && e.status === 401) return unauthorised(e.message);
     return respond(502, e instanceof Error ? e.message : String(e));
