@@ -5,6 +5,7 @@
  *   /       an open one: JSON:API, core REST (json only, so hal_json answers 406 as Drupal does),
  *           an Elasticsearch proxy named in drupalSettings, a sitemap index, and a Views page
  *   /bare/  a closed one: no JSON:API, REST off, only a Views listing page with exposed filters
+ *   /walled/  a firewall's challenge page for every request, as a WAF gives Cloudflare's egress
  *
  * Usage: node scripts/mock-drupal.mjs [port]
  */
@@ -115,6 +116,10 @@ createServer((req, res) => {
   const p = url.pathname;
   const format = url.searchParams.get("_format");
 
+  if (p.startsWith("/walled")) {
+    res.writeHead(403, { "Content-Type": "text/html", "cf-mitigated": "challenge" });
+    return res.end("<html><body>Just a moment...</body></html>");
+  }
   if (p === "/" || p === "/bare/" || p === "/bare")
     return send(res, 200, homepage(p !== "/"), "text/html; charset=utf-8");
   if (p === "/robots.txt")

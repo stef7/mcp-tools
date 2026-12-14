@@ -7,7 +7,12 @@
  *                            search_index or sitemap only where the site has them
  */
 import { tool, type JSONSchema, type Tools } from "../../../core/mcp";
-import { JSONAPI_OPERATORS, type ExposedForm, type Filter } from "../../../core/drupal";
+import {
+  JSONAPI_OPERATORS,
+  type ExposedForm,
+  type Fetcher,
+  type Filter,
+} from "../../../core/drupal";
 import {
   discover,
   getItem,
@@ -81,156 +86,161 @@ const asStrings = (v: unknown) => (Array.isArray(v) ? v.map(String) : undefined)
 
 // ─── Generic mode ──────────────────────────────────────────────────────────────────────────────
 
-const at = (site: string, listings?: string[]) => discover(site, listings ?? []);
-
-export const genericTools: Tools = {
-  discover_site: tool({
-    description:
-      "Find out how a Drupal site can be read: whether it is Drupal at all (and which version), " +
-      "its JSON:API content types and vocabularies, whether core REST answers, open search " +
-      "indexes its pages name, sitemaps, and the filters on listing pages. Call this first.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        listings: {
-          type: "array",
-          items: { type: "string" },
-          description: 'Listing pages to read filters from, e.g. ["/news", "/publications"].',
+/** The fixed set, fetching with `get` (plain first, mcp-fetch's routes when refused). */
+export const genericTools = (get: Fetcher): Tools => {
+  const at = (site: string, listings?: string[]) => discover(site, listings ?? [], get);
+  return {
+    discover_site: tool({
+      description:
+        "Find out how a Drupal site can be read: whether it is Drupal at all (and which version), " +
+        "its JSON:API content types and vocabularies, whether core REST answers, open search " +
+        "indexes its pages name, sitemaps, and the filters on listing pages. Call this first.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          listings: {
+            type: "array",
+            items: { type: "string" },
+            description: 'Listing pages to read filters from, e.g. ["/news", "/publications"].',
+          },
         },
+        required: ["site"],
       },
-      required: ["site"],
-    },
-    async run({ site, listings }) {
-      return summary(await at(site, listings));
-    },
-  }),
+      async run({ site, listings }) {
+        return summary(await at(site, listings));
+      },
+    }),
 
-  search: tool({
-    description:
-      "Search one content type over the site's JSON:API: filter, sort and page. Works only " +
-      "where discover_site found JSON:API.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        type: {
-          type: "string",
-          description: 'Content type: "article", or the full resource name "node--article".',
+    search: tool({
+      description:
+        "Search one content type over the site's JSON:API: filter, sort and page. Works only " +
+        "where discover_site found JSON:API.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          type: {
+            type: "string",
+            description: 'Content type: "article", or the full resource name "node--article".',
+          },
+          ...SEARCH_PROPS,
         },
-        ...SEARCH_PROPS,
+        required: ["site", "type"],
       },
-      required: ["site", "type"],
-    },
-    async run(a) {
-      return searchContent(await at(a.site), {
-        ...a,
-        filters: asFilters(a.filters),
-        fields: asStrings(a.fields),
-        include: asStrings(a.include),
-      });
-    },
-  }),
-
-  get: tool({
-    description:
-      "Read one item in full by the best route the site has: JSON:API (by UUID), core REST " +
-      "(?_format=json, hal_json or xml), or the page itself as text.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        ref: { type: "string", description: "A UUID, a node ID, a path or a full URL." },
-        type: { type: "string", description: "Content type, to speed up a UUID lookup." },
+      async run(a) {
+        return searchContent(await at(a.site), {
+          ...a,
+          filters: asFilters(a.filters),
+          fields: asStrings(a.fields),
+          include: asStrings(a.include),
+        });
       },
-      required: ["site", "ref"],
-    },
-    async run({ site, ref, type }) {
-      return getItem(await at(site), ref, type);
-    },
-  }),
+    }),
 
-  list_terms: tool({
-    description:
-      "Terms of a vocabulary (tags, topics), with IDs to filter by. From JSON:API, or failing " +
-      "that from a listing page's filter options.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        vocabulary: { type: "string", description: 'e.g. "tags", or a listing filter name.' },
-        listings: {
-          type: "array",
-          items: { type: "string" },
-          description: "Listing pages to look in.",
+    get: tool({
+      description:
+        "Read one item in full by the best route the site has: JSON:API (by UUID), core REST " +
+        "(?_format=json, hal_json or xml), or the page itself as text.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          ref: { type: "string", description: "A UUID, a node ID, a path or a full URL." },
+          type: { type: "string", description: "Content type, to speed up a UUID lookup." },
         },
+        required: ["site", "ref"],
       },
-      required: ["site", "vocabulary"],
-    },
-    async run({ site, vocabulary, listings }) {
-      return listTerms(await at(site, listings), vocabulary);
-    },
-  }),
-
-  search_listing: tool({
-    description:
-      "Search a listing page through its filter form, as a browser would, and read the rows. " +
-      "Works on any Drupal site with listing pages, including ones with no API.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        listing: { type: "string", description: 'The listing page, e.g. "/news" or a full URL.' },
-        ...LISTING_PROPS,
+      async run({ site, ref, type }) {
+        return getItem(await at(site), ref, type);
       },
-      required: ["site", "listing"],
-    },
-    async run({ site, listing, filters, page }) {
-      return searchListing(await at(site, [listing]), listing, filters, page);
-    },
-  }),
+    }),
 
-  search_index: tool({
-    description:
-      "Full-text search through an open Elasticsearch index the site's own pages call (Search " +
-      "API sites sometimes expose one). Query string syntax: title:housing AND type:article.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        query: { type: "string" },
-        index: { type: "string", description: "Part of the index URL, when there are several." },
-        size: { type: "integer", description: "Hits per page, at most 50." },
-        page: { type: "integer" },
-      },
-      required: ["site", "query"],
-    },
-    async run({ site, ...a }) {
-      return searchIndex(await at(site), a);
-    },
-  }),
-
-  sitemap: tool({
-    description:
-      "List the site's URLs from its sitemap, optionally only those containing some text or " +
-      "changed since a date. Good for finding what is new.",
-    input: {
-      type: "object",
-      properties: {
-        site: SITE,
-        contains: {
-          type: "string",
-          description: 'Only URLs containing this, e.g. "/media-release".',
+    list_terms: tool({
+      description:
+        "Terms of a vocabulary (tags, topics), with IDs to filter by. From JSON:API, or failing " +
+        "that from a listing page's filter options.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          vocabulary: { type: "string", description: 'e.g. "tags", or a listing filter name.' },
+          listings: {
+            type: "array",
+            items: { type: "string" },
+            description: "Listing pages to look in.",
+          },
         },
-        since: { type: "string", description: "Only URLs with lastmod on or after (2026-12-01)." },
-        limit: { type: "integer", description: "At most this many, up to 1000. Default 100." },
+        required: ["site", "vocabulary"],
       },
-      required: ["site"],
-    },
-    async run({ site, ...a }) {
-      return sitemap(await at(site), a);
-    },
-  }),
+      async run({ site, vocabulary, listings }) {
+        return listTerms(await at(site, listings), vocabulary);
+      },
+    }),
+
+    search_listing: tool({
+      description:
+        "Search a listing page through its filter form, as a browser would, and read the rows. " +
+        "Works on any Drupal site with listing pages, including ones with no API.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          listing: { type: "string", description: 'The listing page, e.g. "/news" or a full URL.' },
+          ...LISTING_PROPS,
+        },
+        required: ["site", "listing"],
+      },
+      async run({ site, listing, filters, page }) {
+        return searchListing(await at(site, [listing]), listing, filters, page);
+      },
+    }),
+
+    search_index: tool({
+      description:
+        "Full-text search through an open Elasticsearch index the site's own pages call (Search " +
+        "API sites sometimes expose one). Query string syntax: title:housing AND type:article.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          query: { type: "string" },
+          index: { type: "string", description: "Part of the index URL, when there are several." },
+          size: { type: "integer", description: "Hits per page, at most 50." },
+          page: { type: "integer" },
+        },
+        required: ["site", "query"],
+      },
+      async run({ site, ...a }) {
+        return searchIndex(await at(site), a);
+      },
+    }),
+
+    sitemap: tool({
+      description:
+        "List the site's URLs from its sitemap, optionally only those containing some text or " +
+        "changed since a date. Good for finding what is new.",
+      input: {
+        type: "object",
+        properties: {
+          site: SITE,
+          contains: {
+            type: "string",
+            description: 'Only URLs containing this, e.g. "/media-release".',
+          },
+          since: {
+            type: "string",
+            description: "Only URLs with lastmod on or after (2026-12-01).",
+          },
+          limit: { type: "integer", description: "At most this many, up to 1000. Default 100." },
+        },
+        required: ["site"],
+      },
+      async run({ site, ...a }) {
+        return sitemap(await at(site), a);
+      },
+    }),
+  };
 };
 
 // ─── Site mode ─────────────────────────────────────────────────────────────────────────────────

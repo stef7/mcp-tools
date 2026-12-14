@@ -23,7 +23,8 @@ export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 export const DRUPAL_UA = "mcp-drupal (+https://github.com/stef7/mcp-tools)";
 
-const plain: Fetcher = (url, init) =>
+/** Cloudflare's own fetch, naming this worker. */
+export const plainFetch: Fetcher = (url, init) =>
   fetch(url, { ...init, headers: { "User-Agent": DRUPAL_UA, ...init?.headers } });
 
 /** JSON:API never returns more than this many items a page. */
@@ -172,7 +173,7 @@ export type JsonApiIndex = {
 };
 
 /** The JSON:API index at `root`, or null if what answers there is not one. */
-export const readJsonApiIndex = async (root: string, get: Fetcher = plain) => {
+export const readJsonApiIndex = async (root: string, get: Fetcher = plainFetch) => {
   const { body } = await getJson(root, get).catch(() => ({ body: null }));
   const doc = body as { jsonapi?: unknown; links?: Record<string, { href?: string } | string> };
   if (!doc?.jsonapi || !doc.links) return null;
@@ -186,7 +187,7 @@ export const readJsonApiIndex = async (root: string, get: Fetcher = plain) => {
 };
 
 /** The first JSON:API index found under the site, trying each usual prefix. */
-export const findJsonApi = async (base: string, get: Fetcher = plain) => {
+export const findJsonApi = async (base: string, get: Fetcher = plainFetch) => {
   for (const path of JSONAPI_PATHS) {
     const index = await readJsonApiIndex(`${base}${path}`, get);
     if (index) return index;
@@ -289,7 +290,7 @@ export type JsonApiPage = {
 };
 
 /** GET one JSON:API collection or item URL. Throws with the site's own error when it refuses. */
-export const jsonApiGet = async (url: string, get: Fetcher = plain): Promise<JsonApiPage> => {
+export const jsonApiGet = async (url: string, get: Fetcher = plainFetch): Promise<JsonApiPage> => {
   const res = await get(url, { headers: { Accept: "application/vnd.api+json" } });
   const body = (await res.json().catch(() => null)) as {
     data?: Resource | Resource[];
@@ -320,7 +321,7 @@ export const jsonApiGet = async (url: string, get: Fetcher = plain): Promise<Jso
  * The fields of a resource, read off one item: core JSON:API publishes no schema, so a sample is
  * the only way to learn them without contrib. Empty when the resource has no items.
  */
-export const sampleFields = async (collection: string, get: Fetcher = plain) => {
+export const sampleFields = async (collection: string, get: Fetcher = plainFetch) => {
   const url = new URL(collection);
   url.searchParams.set("page[limit]", "1");
   const res = await get(url.href, { headers: { Accept: "application/vnd.api+json" } }).catch(
@@ -351,7 +352,7 @@ export const resolveResource = (index: JsonApiIndex, name: string) => {
 export const restGet = async (
   pageUrl: string,
   formats: readonly RestFormat[] = REST_FORMATS,
-  get: Fetcher = plain,
+  get: Fetcher = plainFetch,
 ) => {
   for (const format of formats) {
     const url = new URL(pageUrl);
@@ -367,7 +368,7 @@ export const restGet = async (
 };
 
 /** Which REST formats answer for one page: 200 = on, 406 = route exists but format is off. */
-export const restProbe = async (pageUrl: string, get: Fetcher = plain) => {
+export const restProbe = async (pageUrl: string, get: Fetcher = plainFetch) => {
   const out: Partial<Record<RestFormat, number>> = {};
   for (const format of REST_FORMATS) {
     const url = new URL(pageUrl);
@@ -710,7 +711,7 @@ export const discoverDrupal = async (
   opts: { listingPages?: string[]; get?: Fetcher } = {},
 ): Promise<DrupalSite> => {
   const base = siteBase(raw);
-  const get = opts.get ?? plain;
+  const get = opts.get ?? plainFetch;
   const notes: string[] = [];
 
   const home = await get(`${base}/`).catch((e: Error) => {

@@ -331,3 +331,35 @@ describe("forms a theme renders twice", () => {
     expect(exposedForms(form(5) + form(8), "https://example.org/docs")).toHaveLength(1);
   });
 });
+
+describe("a site whose firewall refuses plain fetch", () => {
+  // Another host name for the mock, so the host remembered as refusing is this test's alone.
+  const walled = `${base.replace("localhost", "127.0.0.1")}/walled`;
+
+  /** mcp-fetch's egress as a stub: logs each call and fetches the open site in its place. */
+  const behindEgress = () => {
+    const calls: { url: string; via?: string[] }[] = [];
+    const FETCH = {
+      egress: async (url: string, opts: { via?: string[] }) => {
+        calls.push({ url, via: opts.via });
+        return fetch(url.replace("/walled", ""));
+      },
+    };
+    const worker = new Worker(createExecutionContext(), { ...env, FETCH } as unknown as Env);
+    return { calls, worker };
+  };
+
+  it("goes through mcp-fetch's unblocker route, then straight there for that host", async () => {
+    const { calls, worker } = behindEgress();
+    const r = (await worker.call("drupal_discover_site", { site: walled })) as {
+      content: { text: string }[];
+      isError?: boolean;
+    };
+    expect(r.isError).toBeFalsy();
+    const found = JSON.parse(r.content[0]!.text);
+    expect(found.drupal).toBe(true);
+    expect(found.jsonapi).toBeTruthy();
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.every((c) => c.via?.join() === "unblocker-proxy")).toBe(true);
+  });
+});

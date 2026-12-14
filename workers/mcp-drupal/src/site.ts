@@ -19,17 +19,20 @@ import {
   sampleFields,
   siteBase,
   viewRows,
-  DRUPAL_UA,
   JSONAPI_PAGE_MAX,
   type DrupalSite,
   type ExposedForm,
   type Filter,
+  type Fetcher,
 } from "../../../core/drupal";
 
-export type Site = DrupalSite & {
+type Found = DrupalSite & {
   /** Fields of each node bundle, read off one item, for tool descriptions. */
   bundleFields: Record<string, string[]>;
 };
+
+/** What discovery found, plus how to fetch from it now: the cache keeps the first, not the second. */
+export type Site = Found & { get: Fetcher };
 
 // ─── Cache (6 h, per isolate), as mcp-wp keeps its discovery ──────────────────────────────────
 const cache = new Map<string, { at: number; data: unknown }>();
@@ -44,9 +47,13 @@ const memo = async <T>(key: string, load: () => Promise<T>): Promise<T> => {
 /** At most this many bundles get a sample read, so a site with dozens stays quick to list. */
 const SAMPLED_BUNDLES = 25;
 
-export const discover = (raw: string, listingPages: string[] = []) =>
-  memo<Site>(`site:${siteBase(raw)}|${listingPages.join(",")}`, async () => {
-    const site = await discoverDrupal(raw, { listingPages });
+export const discover = async (
+  raw: string,
+  listingPages: string[],
+  get: Fetcher,
+): Promise<Site> => ({
+  ...(await memo<Found>(`site:${siteBase(raw)}|${listingPages.join(",")}`, async () => {
+    const site = await discoverDrupal(raw, { listingPages, get });
     const bundleFields: Record<string, string[]> = {};
     if (site.jsonapi) {
       const nodes = Object.entries(site.jsonapi.resources)
@@ -54,13 +61,15 @@ export const discover = (raw: string, listingPages: string[] = []) =>
         .slice(0, SAMPLED_BUNDLES);
       await Promise.all(
         nodes.map(async ([name, href]) => {
-          const f = await sampleFields(href);
+          const f = await sampleFields(href, get);
           bundleFields[name] = [...f.attributes, ...f.relationships];
         }),
       );
     }
     return { ...site, bundleFields };
-  });
+  })),
+  get,
+});
 
 /** What discover_site reports: the routes, without the bulk. */
 export const summary = (s: Site) => ({
@@ -157,7 +166,7 @@ export const searchContent = async (s: Site, a: SearchArgs) => {
     page,
     limit,
   });
-  const r = await jsonApiGet(url);
+  const r = await jsonApiGet(url, s.get);
   return {
     type: resource,
     page,
@@ -180,7 +189,7 @@ export const listTerms = async (s: Site, vocabulary: string, limit = 50) => {
         fields: ["name", "drupal_internal__tid", "path"],
         limit: Math.min(limit, JSONAPI_PAGE_MAX),
       });
-      const r = await jsonApiGet(url);
+      const r = await jsonApiGet(url, s.get);
       return { vocabulary: resource, terms: r.items, more: r.next };
     }
   }
@@ -227,7 +236,7 @@ export const getItem = async (s: Site, ref: string, type?: string) => {
       ? [resource]
       : Object.keys(index.resources).filter((x) => x.startsWith("node--"));
     for (const name of candidates) {
-      const got = await jsonApiGet(`${index.resources[name]}/${r}`).catch(() => null);
+      const got = await jsonApiGet(`${index.resources[name]}/${r}`, s.get).catch(() => null);
       if (got?.items[0]) return { route: "jsonapi", item: got.items[0], included: got.included };
     }
     throw new Error(`No item ${r} in ${type ?? "any content type"}.`);
@@ -237,14 +246,14 @@ export const getItem = async (s: Site, ref: string, type?: string) => {
     : /^https?:\/\//i.test(r)
       ? r
       : `${new URL(s.base).origin}${r.startsWith("/") ? "" : "/"}${r}`;
-  const rest = await restGet(page);
+  const rest = await restGet(page, undefined, s.get);
   if (rest)
     return {
       route: `rest (${rest.format})`,
       url: page,
       item: typeof rest.body === "string" ? rest.body : flattenRest(rest.body),
     };
-  const res = await fetch(page, { headers: { "User-Agent": DRUPAL_UA } });
+  const res = await s.get(page);
   if (!res.ok) throw new Error(`${page} answered ${res.status}.`);
   const html = await res.text();
   return { route: "html", url: page, title: pageTitle(html), text: mainText(html) };
@@ -299,7 +308,7 @@ export const searchListing = async (
     const url = /^https?:/i.test(listing)
       ? listing
       : `${new URL(s.base).origin}${listing.startsWith("/") ? "" : "/"}${listing}`;
-    const res = await fetch(url, { headers: { "User-Agent": DRUPAL_UA } });
+    const res = await s.get(url);
     if (!res.ok) throw new Error(`${url} answered ${res.status}.`);
     const found = exposedForms(await res.text(), url)[0];
     if (!found) throw new Error(`${url} has no exposed filter form.`);
@@ -314,7 +323,7 @@ export const searchListing = async (
     params[name] = [v as string | number].flat().map((x) => optionValue(form, name, x));
   }
   const url = listingUrl(form.action, params, page);
-  const res = await fetch(url, { headers: { "User-Agent": DRUPAL_UA } });
+  const res = await s.get(url);
   if (!res.ok) throw new Error(`${url} answered ${res.status}.`);
   const html = await res.text();
   const rows = viewRows(html, url);
@@ -353,7 +362,7 @@ export const searchIndex = async (
   url.searchParams.set("q", a.query);
   url.searchParams.set("size", String(size));
   url.searchParams.set("from", String((page - 1) * size));
-  const res = await fetch(url.href, { headers: { "User-Agent": DRUPAL_UA } });
+  const res = await s.get(url.href);
   if (!res.ok) throw new Error(`${url.href} answered ${res.status}.`);
   const { total, hits } = esHits(await res.json());
   return { index: endpoint, page, total, hits };
@@ -375,7 +384,7 @@ export const sitemap = async (
     const next = queue.shift()!;
     if (seen.has(next)) continue;
     seen.add(next);
-    const res = await fetch(next, { headers: { "User-Agent": DRUPAL_UA } }).catch(() => null);
+    const res = await s.get(next).catch(() => null);
     if (!res?.ok) continue;
     const { urls, sitemaps } = parseSitemap(await res.text());
     queue.push(...sitemaps.map((x) => x.loc));
