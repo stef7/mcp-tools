@@ -27,12 +27,61 @@ env:
 
 jobs:
   # The one job that installs the whole workspace: tests and type checks need it, nothing else does.
+  # Also the post-merge check: on a push to main it runs before anything is deployed.
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        # Full history, so the identity check can see exactly which lines this change adds.
+        with: { fetch-depth: 0, persist-credentials: false }
       - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
+      # The owner's private values (names, addresses, domains) live only in this secret. Each is
+      # masked on its own, so no log line can show one even if something echoes it.
+      - name: Mask each private value in the logs
+        uses: actions/github-script@v9
+        env:
+          IDENTITY_DENYLIST: ${{ secrets.IDENTITY_DENYLIST }}
+        with:
+          script: |
+            const values = (process.env.IDENTITY_DENYLIST ?? "")
+              .split(/[\n,]/)
+              .map((v) => v.trim())
+              .filter((v) => v && !v.startsWith("#"));
+            for (const v of values) core.setSecret(v);
+            core.info(`${values.length} private value(s) masked.`);
+      - name: Check nothing identifies the owner (${{ github.event_name == 'pull_request' && 'this PR' || 'this push' }})
+        env:
+          IDENTITY_DENYLIST: ${{ secrets.IDENTITY_DENYLIST }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: npm run lint -- ${BASE:+--base=$BASE}
+      # The text is read from the event, never echoed into a shell.
+      - name: Check the pull request's title and description
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        env:
+          IDENTITY_DENYLIST: ${{ secrets.IDENTITY_DENYLIST }}
+        with:
+          script: |
+            const { check, numbered, parseDenylist } = await import(
+              `${process.env.GITHUB_WORKSPACE}/scripts/identity.mjs`
+            );
+            const denylist = parseDenylist(process.env.IDENTITY_DENYLIST);
+            const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
+            const found = [
+              ...check({ path: "title", lines: numbered(pr.title ?? ""), owner, denylist, prose: true }),
+              ...check({
+                path: "description",
+                lines: numbered(pr.body ?? ""),
+                owner,
+                denylist,
+                prose: true,
+              }),
+            ];
+            for (const f of found) core.error(`${f.path}, line ${f.line}: ${f.rule}: ${f.message}`);
+            if (found.length) core.setFailed(`${found.length} place(s) in this pull request's text would identify the owner.`);
+            else core.info(`Nothing identifies the owner (${denylist.length} private value(s) checked).`);
       - run: npm ci
       - run: npm run format:check
       - run: npm run check

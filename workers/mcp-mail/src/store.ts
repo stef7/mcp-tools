@@ -168,7 +168,7 @@ export const save = async (db: D1Database, files: R2Bucket | undefined, m: Incom
   return { id: row?.id ?? 0, duplicate: true };
 };
 
-/** `a@b.com, @proton.me` -> does this address match an entry. Unset matches nobody. */
+/** `a@example.com, @example.org` -> does this address match an entry. Unset matches nobody. */
 export const listed = (list: string | undefined, address: string | undefined) => {
   if (!list || !address) return false;
   const a = addressOf(address);

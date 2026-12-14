@@ -8,6 +8,8 @@
     "check": "npm run check --workspaces",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "lint": "node scripts/check-identity.mjs",
+    "prepare": "node scripts/install-hooks.mjs",
     "test": "vitest run"
   },
   "devDependencies": {
