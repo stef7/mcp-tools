@@ -13,7 +13,8 @@ import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, type Ctx, type Tools } from "../../../core/mcp";
 import { blockedBy } from "../../../core/egress";
-import { DRUPAL_UA, plainFetch, type Fetcher } from "../../../core/drupal";
+import { plainFetch, type Fetcher } from "../../../core/drupal";
+import { BROWSER_UA } from "../../../core/web";
 import { discover } from "./site";
 import { genericTools, siteTools } from "./tools";
 
@@ -68,7 +69,7 @@ const netFor =
       await res.body?.cancel();
       refusing.add(host);
     }
-    const headers: Record<string, string> = { "User-Agent": DRUPAL_UA };
+    const headers: Record<string, string> = { "User-Agent": BROWSER_UA };
     new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
     return (env.FETCH as unknown as FetchRpc).egress(url, {
       method: init?.method ?? "GET",
