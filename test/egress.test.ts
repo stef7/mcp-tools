@@ -4,7 +4,14 @@
  * is in proxy.test.ts, so here it is either unconfigured or a proxy that cannot be reached.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EPCTEX_URL, SHELVICK_URL, documentExtension, egress, resetTunnel } from "../core/egress";
+import {
+  EPCTEX_URL,
+  SHELVICK_URL,
+  blockedBy,
+  documentExtension,
+  egress,
+  resetTunnel,
+} from "../core/egress";
 
 const URL_ = "https://example.org/page";
 const page = (body: string, status = 200, headers: Record<string, string> = {}) =>
@@ -793,5 +800,15 @@ describe("shelvick, out of time", () => {
     });
     const r = await egress(TOKEN, URL_, { via: "shelvick", fetch: w.get });
     expect(r.skipped).toEqual(["shelvick: ran out of time after trying basic, js, basic"]);
+  });
+});
+
+describe("blockedBy", () => {
+  it("counts a 520 as a block: a firewall dropping Cloudflare's fetch", () => {
+    expect(blockedBy(page("", 520))).toBe("blocked (HTTP 520)");
+  });
+
+  it("leaves a 404, a 401 and a 500 as the site speaking", () => {
+    for (const status of [404, 401, 500]) expect(blockedBy(page("", status))).toBeUndefined();
   });
 });
