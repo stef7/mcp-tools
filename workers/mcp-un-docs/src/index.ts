@@ -30,8 +30,9 @@ import {
   UNISPAL_FILTER,
   UNISPAL_SITE,
   UNISPAL_TAXONOMY,
+  parseUnispalRest,
+  unispalDocPath,
   unispalSearchUrl,
-  unispalSlug,
   type UnispalTaxonomy,
 } from "./unispal";
 
@@ -111,8 +112,8 @@ export default mcpWorker({
     unispal_document: tool({
       description:
         "Fetch one UNISPAL document: full text, the name and ID of every taxonomy term on it, " +
-        "its date, the original source URL and its PDFs. Pass the slug or link that " +
-        "unispal_search returned.",
+        "its UN symbol, date, node ID, the original source URL and its PDFs. Pass the slug or " +
+        "link that unispal_search returned, or a node ID.",
       input: {
         type: "object",
         required: ["slug"],
@@ -120,23 +121,31 @@ export default mcpWorker({
           slug: {
             type: "string",
             description:
-              "The document's slug, e.g. coi-report-23jun26, or its full " +
-              "https://www.un.org/unispal/en/document/... link.",
+              "The document's slug, e.g. coi-report-23jun26, its full " +
+              "https://www.un.org/unispal/en/document/... link, or its node ID, e.g. 47845.",
           },
         },
       },
       async run({ slug: input }) {
-        const slug = unispalSlug(input);
-        if (!slug) return { error: `Not a UNISPAL document slug or link: ${input}` };
-        const link = `${UNISPAL_SITE}/document/${slug}`;
-        const res = await get(link);
-        if (!res.ok) return { error: `UNISPAL ${res.status}`, link };
-        const { content, ...doc } = await parseUnispalDocument(await res.text());
+        const path = unispalDocPath(input);
+        if (!path) return { error: `Not a UNISPAL document slug, link or node ID: ${input}` };
+        const url = `${UNISPAL_SITE}/${path}`;
+        // The REST copy only adds the node ID and symbol, so if it fails the page still answers.
+        const [res, rest] = await Promise.all([
+          get(url),
+          get(`${url}?_format=hal_json`)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
+        if (!res.ok) return { error: `UNISPAL ${res.status}`, link: url };
+        const { content, slug, ...doc } = await parseUnispalDocument(await res.text());
+        const { node_id, symbol } = parseUnispalRest(rest);
         return {
           slug,
-          link,
+          node_id,
+          link: slug ? `${UNISPAL_SITE}/document/${slug}` : url,
+          symbol: symbol ?? symbolIn(doc.title) ?? null,
           ...doc,
-          title_doc_symbol: symbolIn(doc.title),
           content: truncate(content, 150000),
           content_chars: content.length,
         };

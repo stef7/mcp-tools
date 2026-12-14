@@ -9,7 +9,9 @@ import { symbolFromFile, symbolIn, toMarkdown } from "../workers/mcp-un-docs/src
 import {
   parseUnispalDocument,
   parseUnispalSearch,
+  parseUnispalRest,
   parseUnispalTerms,
+  unispalDocPath,
   unispalSearchUrl,
   unispalSlug,
 } from "../workers/mcp-un-docs/src/unispal";
@@ -66,7 +68,7 @@ const SEARCH_PAGE = `<div>Showing 1-30 of 1,060 results found.</div><table><thea
 
 const FILTER_FORM = `<select class="form-select" name="field_document_source[]" multiple><option value="All">- Any -</option><option value="1204">7amleh (NGO)</option><option value="768">B&#039;Tselem</option></select><select name="field_document_category[]"><option value="All">- Any -</option><option value="312">Report</option></select><select name="uw_location[]"><option value="664">Afghanistan</option></select><select name="field_document_source[]"><option value="1">a second copy of the form</option></select>`;
 
-const DOCUMENT_PAGE = `<h1 class="pattern-headline"><span>OHCHR report on practices</span></h1><div class="clearfix text-formatted field field--name-body field--type-text-with-summary"><div class="field__item"><p>18 May 2026</p><p>1. This report provides an overview.</p><iframe class="desktoppdf" src="/unispal/sites/default/files/2026/05/report-en.pdf"></iframe></div></div><div class="field field--name-field-document-category field--type-entity-reference"><div class="field__label">Resource Type : </div><div class="field field--name-field-document-category field__items"><span class="field__item"><a href="/unispal/documents?field_document_category[]=312">Report</a></span></div></div><div class="field field--name-field-entity"><span class="field__item"><a href="/unispal/documents?field_entity%5B%5D=503">United Nations system</a></span></div><div class="field field--name-field-document-subject"><span><a href="/unispal/documents?field_document_subject[]=254">Genocide</a></span>, <span><a href="/unispal/documents?field_document_subject[]=152">Occupation</a></span></div><div class="field field--name-uw-publication-date"><time datetime="2026-05-18T00:00:00Z">18 May 2026</time></div><div class="field field--name-field-document-url"><div class="field__item"><a href="https://www.ohchr.org/en/documents/x?a=1&amp;b=2" class="red">https://www.ohchr.org/en/documents/x</a></div></div><div class="field field--name-field-document-media"><a href="/unispal/sites/default/files/2026/05/report-en.pdf" class="pdf-link">report-en.pdf</a><a href="/unispal/sites/default/files/2026/05/infographics.pdf" class="pdf-link">infographics.pdf</a></div>`;
+const DOCUMENT_PAGE = `<article class="node--type-document" about="/unispal/en/document/overview-report-18may26"></article><h1 class="pattern-headline"><span>OHCHR report on practices</span></h1><div class="clearfix text-formatted field field--name-body field--type-text-with-summary"><div class="field__item"><p>18 May 2026</p><p>1. This report provides an overview.</p><iframe class="desktoppdf" src="/unispal/sites/default/files/2026/05/report-en.pdf"></iframe></div></div><div class="field field--name-field-document-category field--type-entity-reference"><div class="field__label">Resource Type : </div><div class="field field--name-field-document-category field__items"><span class="field__item"><a href="/unispal/documents?field_document_category[]=312">Report</a></span></div></div><div class="field field--name-field-entity"><span class="field__item"><a href="/unispal/documents?field_entity%5B%5D=503">United Nations system</a></span></div><div class="field field--name-field-document-subject"><span><a href="/unispal/documents?field_document_subject[]=254">Genocide</a></span>, <span><a href="/unispal/documents?field_document_subject[]=152">Occupation</a></span></div><div class="field field--name-uw-publication-date"><time datetime="2026-05-18T00:00:00Z">18 May 2026</time></div><div class="field field--name-field-document-url"><div class="field__item"><a href="https://www.ohchr.org/en/documents/x?a=1&amp;b=2" class="red">https://www.ohchr.org/en/documents/x</a></div></div><div class="field field--name-field-document-media"><a href="/unispal/sites/default/files/2026/05/report-en.pdf" class="pdf-link">report-en.pdf</a><a href="/unispal/sites/default/files/2026/05/infographics.pdf" class="pdf-link">infographics.pdf</a></div>`;
 
 describe("UNISPAL search", () => {
   it("builds the search page URL, counting pages from 1", () => {
@@ -149,8 +151,27 @@ describe("UNISPAL documents", () => {
     expect(unispalSlug("")).toBeNull();
   });
 
-  it("reads the title, date, terms, source link, PDFs and text", async () => {
+  it("sends a node ID to /node/ and anything else to /document/", () => {
+    expect(unispalDocPath("47845")).toBe("node/47845");
+    expect(unispalDocPath("https://www.un.org/unispal/en/node/47845")).toBe("node/47845");
+    expect(unispalDocPath("coi-report-23jun26")).toBe("document/coi-report-23jun26");
+    expect(unispalDocPath("../x")).toBeNull();
+  });
+
+  it("takes the node ID and symbol from the REST copy, and copes without one", () => {
+    expect(
+      parseUnispalRest({ nid: [{ value: 47845 }], uw_symbol: [{ value: "A/HRC/62/CRP.2" }] }),
+    ).toEqual({ node_id: 47845, symbol: "A/HRC/62/CRP.2" });
+    expect(parseUnispalRest({ nid: [{ value: 1 }], uw_symbol: [{ value: " " }] })).toEqual({
+      node_id: 1,
+      symbol: null,
+    });
+    expect(parseUnispalRest(null)).toEqual({ node_id: null, symbol: null });
+  });
+
+  it("reads the slug, title, date, terms, source link, PDFs and text", async () => {
     const doc = await parseUnispalDocument(DOCUMENT_PAGE);
+    expect(doc.slug).toBe("overview-report-18may26");
     expect(doc.title).toBe("OHCHR report on practices");
     expect(doc.date).toBe("2026-05-18");
     expect(doc.categories).toEqual([{ id: 312, name: "Report" }]);
