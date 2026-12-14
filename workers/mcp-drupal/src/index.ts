@@ -12,7 +12,6 @@
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, type Ctx, type Tools } from "../../../core/mcp";
-import { blockedBy } from "../../../core/egress";
 import { plainFetch, type Fetcher } from "../../../core/drupal";
 import { BROWSER_UA } from "../../../core/web";
 import { discover } from "./site";
@@ -25,7 +24,7 @@ const listingsOf = (c: Ctx) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-// ─── Fetching, through mcp-fetch when a firewall refuses ──────────────────────────────────────
+// ─── Fetching, through mcp-fetch's egress ─────────────────────────────────────────────────────
 
 /** What this worker uses of mcp-fetch over RPC: its egress routes. */
 type FetchRpc = {
@@ -41,40 +40,24 @@ type FetchRpc = {
 };
 
 /**
- * Why plain fetch was refused, or undefined when the site answered. A 520 counts: it is what
- * Cloudflare's egress gets from government firewalls that drop it. An answer in JSON:API's own
- * content type is Drupal itself (a 403 there is a resource it keeps private), so it never counts.
+ * The routes every request takes, through core/egress.ts in mcp-fetch: Cloudflare's own fetch,
+ * which is free, then Apify's Unblocker ($0.0015 a request) only when a firewall refuses it.
+ * Shelvick is left out: it drops the request's headers (JSON:API needs its Accept), fetches only
+ * pages, and takes 5 to 40 seconds a run, too slow for discovery's many small requests.
  */
-const refused = (res: Response) =>
-  res.headers.get("content-type")?.includes("vnd.api+json")
-    ? undefined
-    : (blockedBy(res) ?? (res.status === 520 ? "HTTP 520" : undefined));
+export const DRUPAL_VIA = ["plain", "unblocker-proxy"];
 
-/** Hosts that refused plain fetch in this isolate: their later requests skip straight to egress. */
-const refusing = new Set<string>();
-
-/**
- * Cloudflare's own fetch first, which is free. Only when a firewall refuses it does the request go
- * through mcp-fetch's unblocker-proxy route (Apify's Unblocker, billed per request). Everything
- * here is a GET, so the Unblocker may repeat it.
- */
+/** Every request goes through egress; without the FETCH binding (local dev), a plain fetch. */
 const netFor =
   (env: Env): Fetcher =>
-  async (url, init) => {
+  (url, init) => {
     if (!env.FETCH) return plainFetch(url, init);
-    const host = new URL(url).host;
-    if (!refusing.has(host)) {
-      const res = await plainFetch(url, init);
-      if (!refused(res)) return res;
-      await res.body?.cancel();
-      refusing.add(host);
-    }
     const headers: Record<string, string> = { "User-Agent": BROWSER_UA };
     new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
     return (env.FETCH as unknown as FetchRpc).egress(url, {
       method: init?.method ?? "GET",
       headers,
-      via: ["unblocker-proxy"],
+      via: DRUPAL_VIA,
       idempotent: true,
     });
   };
