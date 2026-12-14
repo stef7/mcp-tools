@@ -54,8 +54,17 @@ const workers = () =>
       return { dir, cfg: JSON.parse(readFileSync(join(dir, "wrangler.json"), "utf8")) };
     });
 
-/** Only a worker you can open in a browser, and that says what a Preview binds, gets one. */
-const previews = (cfg) => cfg.workers_dev === true && "previews" in cfg;
+/**
+ * Only a worker you can open in a browser, and that says what a Preview binds, gets one. A Preview
+ * answers on workers.dev, or on a Custom Domain with `previews_enabled` (`pr-1.app.example.com`),
+ * so a worker whose workers.dev name is switched off still gets one through its own domain.
+ */
+const previewHost = (cfg) =>
+  cfg.workers_dev === true ||
+  (cfg.routes ?? []).some(
+    (r) => typeof r === "object" && r.custom_domain === true && r.previews_enabled === true,
+  );
+const previews = (cfg) => previewHost(cfg) && "previews" in cfg;
 
 /**
  * Everything wrangler would upload, less the README it writes beside the bundle (which carries a
