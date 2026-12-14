@@ -46,6 +46,15 @@ describe("user agents", () => {
     expect(rules("core/x.ts", 'const FORWARD = ["user-agent", "accept"];')).toEqual([]);
   });
 
+  it("let one the owner kept through, marked on the line before", () => {
+    expect(
+      rules("workers/w/src/a.ts", '// identity: own UA — their own server\nconst UA = "tool/1.0";'),
+    ).toEqual([]);
+    expect(rules("workers/w/src/a.ts", '// some other note\nconst UA = "tool/1.0";')).toEqual([
+      "2:user-agent",
+    ]);
+  });
+
   it("are only checked in code that runs", () => {
     expect(rules("test/x.test.ts", 'const UA = "x (+https://example.org)";')).toEqual([]);
   });

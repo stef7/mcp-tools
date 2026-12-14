@@ -13,7 +13,8 @@
  *   email            a real email address (only example.com, example.org and example.net pass)
  *   user-agent       a User-Agent of the code's own. Every request sends BROWSER_UA from
  *                    core/web.ts: a name of our own, even a bare `tool/1.0`, is unique on GitHub
- *                    and so leads back to this repository and its owner as surely as a link would
+ *                    and so leads back to this repository and its owner as surely as a link would.
+ *                    Only the owner keeps one, marked `identity: own UA` on the line before
  */
 
 /** Files the user-agent rule reads: code that runs or ships, not tests or docs. */
@@ -36,6 +37,12 @@ const UA_OWN =
 
 /** The one place a User-Agent string is written: the browser one every request sends. */
 const UA_HOME = "core/web.ts";
+
+/**
+ * Written on the line before, or on the line itself: a User-Agent of its own that the owner chose
+ * to keep, for one of their own services that should know the caller by name.
+ */
+const UA_KEPT = /identity: own UA\b/;
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 /**
@@ -102,7 +109,8 @@ export const check = ({
     if (uaScope && path !== UA_HOME && UA_LINE.test(text)) {
       // A User-Agent written over several lines: read the next one too.
       const span = [text, lines[i + 1]?.text ?? ""].join("\n");
-      if (UA_OWN.test(span))
+      const kept = UA_KEPT.test(text) || UA_KEPT.test(lines[i - 1]?.text ?? "");
+      if (!kept && UA_OWN.test(span))
         add(
           n,
           "user-agent",

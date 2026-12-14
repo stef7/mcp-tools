@@ -8,9 +8,10 @@
  *
  * The token goes to Todoist and nowhere else, and no error that leaves this file repeats it.
  */
-import { BROWSER_UA } from "../../../core/web";
+import { version } from "../package.json";
 
-export const UA = BROWSER_UA;
+// identity: own UA — the owner chose to keep it, so Todoist sees this bridge by name (PR 85).
+export const UA = `dav-todoist/${version} (Todoist as a CalDAV calendar, on Cloudflare Workers)`;
 const API = "https://api.todoist.com";
 const TIMEOUT_MS = 30_000;
 
