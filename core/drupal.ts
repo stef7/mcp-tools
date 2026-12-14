@@ -21,7 +21,7 @@ import { stripHtml } from "./web";
 /** Anything that fetches like `fetch`, so a worker can route requests through a proxy. */
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
-export const DRUPAL_UA = "mcp-drupal (+https://github.com/stef7/mcp-tools)";
+export const DRUPAL_UA = "mcp-drupal/1.0";
 
 /** Cloudflare's own fetch, naming this worker. */
 export const plainFetch: Fetcher = (url, init) =>
