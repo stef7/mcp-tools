@@ -203,21 +203,65 @@ describe("CalDAV: tasks as events", () => {
       return (await r.text()).replace(/\r\n /g, "");
     };
     const f = await get(floating.id);
-    // 10:00 in Melbourne in December is 23:00 UTC the day before; an hour long.
-    expect(f).toContain("DTSTART:20261202T230000Z");
-    expect(f).toContain("DTEND:20261203T000000Z");
+    // A floating 10:00 is 10:00 in the zone set in Todoist, and says so; an hour long.
+    expect(f).toContain("DTSTART;TZID=Australia/Melbourne:20261203T100000");
+    expect(f).toContain("DTEND;TZID=Australia/Melbourne:20261203T110000");
+    // With the zone's rules beside it: daylight time (+11) from October, standard (+10) from April.
+    expect(f).toContain("BEGIN:VTIMEZONE\r\nTZID:Australia/Melbourne");
+    expect(f).toContain(
+      "BEGIN:DAYLIGHT\r\nDTSTART:20261004T020000\r\nTZOFFSETFROM:+1000\r\nTZOFFSETTO:+1100",
+    );
+    expect(f).toContain(
+      "BEGIN:STANDARD\r\nDTSTART:20260405T030000\r\nTZOFFSETFROM:+1100\r\nTZOFFSETTO:+1000",
+    );
+    expect(f).not.toMatch(/DTSTART:\d{8}T\d{6}Z/);
     expect(f).toContain("SUMMARY:Dentist");
     expect(f).toContain("DESCRIPTION:Bring the referral\\; ask\\, about x-rays");
     expect(f).toContain("CATEGORIES:health");
     expect(f).toContain(`UID:todoist-${floating.id}@dav-todoist`);
-    // No duration: the default half hour.
-    expect(await get(fixed.id)).toContain("DTSTART:20261203T050000Z\r\nDTEND:20261203T053000Z");
+    // Fixed to Jakarta: shown in Jakarta's time, which the app turns into the viewer's. No
+    // duration: the default half hour.
+    const j = await get(fixed.id);
+    expect(j).toContain(
+      "DTSTART;TZID=Asia/Jakarta:20261203T120000\r\nDTEND;TZID=Asia/Jakarta:20261203T123000",
+    );
+    expect(j).toContain("TZID:Asia/Jakarta\r\nBEGIN:STANDARD\r\nDTSTART:20250101T070000");
     const a = await get(allDay.id);
     expect(a).toContain("DTSTART;VALUE=DATE:20261207");
     expect(a).toContain("DTEND;VALUE=DATE:20261210");
     const w = await get(weekly.id);
     expect(w).toContain("X-TODOIST-RECURRENCE:every week at 9am");
     expect(w).not.toContain("RRULE");
+  });
+
+  it("shows times in DAV_TIMEZONE when it is set, and as UTC only when the zone is UTC", async () => {
+    const t = await plant({
+      content: "Dentist",
+      project_id: "work1",
+      due: { date: "2026-12-03T10:00:00", string: "3 Dec 10am" },
+    });
+    const as = async (zone: string) =>
+      (
+        await (
+          await handleDav(
+            new Request(`${HOST}/dav/calendars/work1/${t.id}.ics`, { headers: AUTH }),
+            { ...env, DAV_TIMEZONE: zone },
+          )
+        ).text()
+      ).replace(/\r\n /g, "");
+    // A floating time is read in DAV_TIMEZONE, and shown in it.
+    const perth = await as("Australia/Perth");
+    expect(perth).toContain("DTSTART;TZID=Australia/Perth:20261203T100000");
+    expect(perth).toContain("TZID:Australia/Perth\r\nBEGIN:STANDARD");
+    expect(perth).not.toContain("BEGIN:DAYLIGHT");
+    // UTC by any name: a plain UTC time, no VTIMEZONE.
+    const utc = await as("Etc/UTC");
+    expect(utc).toContain("DTSTART:20261203T100000Z");
+    expect(utc).not.toContain("VTIMEZONE");
+    // Not a zone: ignored, and the zone set in Todoist is used.
+    expect(await as("AUS Eastern Standard Time")).toContain(
+      "DTSTART;TZID=Australia/Melbourne:20261203T100000",
+    );
   });
 
   it("answers a time-range query with what overlaps it, and a VTODO query with nothing", async () => {
@@ -264,8 +308,14 @@ describe("CalDAV: writing back", () => {
       )
     )["/dav/calendars/work1/"]!["getctag"];
     const ics = (await before.text())
-      .replace("DTSTART:20261202T230000Z", "DTSTART;TZID=Australia/Melbourne:20261203T140000")
-      .replace("DTEND:20261203T000000Z", "DTEND;TZID=Australia/Melbourne:20261203T150000")
+      .replace(
+        "DTSTART;TZID=Australia/Melbourne:20261203T100000",
+        "DTSTART;TZID=Australia/Melbourne:20261203T140000",
+      )
+      .replace(
+        "DTEND;TZID=Australia/Melbourne:20261203T110000",
+        "DTEND;TZID=Australia/Melbourne:20261203T150000",
+      )
       .replace("SUMMARY:Dentist", "SUMMARY:Dentist (moved)");
     const put = await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, {
       body: ics,
@@ -293,8 +343,8 @@ describe("CalDAV: writing back", () => {
       due: { date: "2026-12-04T09:00:00", string: "every week at 9am", is_recurring: true },
     });
     const ics = (await (await dav("GET", `/dav/calendars/work1/${t.id}.ics`)).text())
-      .replace("DTSTART:20261203T220000Z", "DTSTART:20261203T230000Z")
-      .replace("DTEND:20261203T223000Z", "DTEND:20261203T233000Z");
+      .replace(":20261204T090000", ":20261204T100000")
+      .replace(":20261204T093000", ":20261204T103000");
     expect((await dav("PUT", `/dav/calendars/work1/${t.id}.ics`, { body: ics })).status).toBe(204);
     const after = await stored(t.id);
     expect(after.due).toMatchObject({

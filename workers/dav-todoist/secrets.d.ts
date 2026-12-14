@@ -11,6 +11,12 @@ interface Env {
    * instead, which moves it to the next), "complete", or "delete".
    */
   DAV_DELETE?: string;
+  /**
+   * Optional IANA time zone, such as Australia/Melbourne, that events are shown in and that
+   * floating Todoist times are read in. Unset (or not a zone the runtime knows), the zone set in
+   * Todoist (Settings -> General) is used.
+   */
+  DAV_TIMEZONE?: string;
   /** Where the Todoist API is. Only the tests set it. */
   TODOIST_API_BASE?: string;
   /**
