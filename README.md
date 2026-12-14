@@ -827,7 +827,10 @@ event made in a calendar app with its own repeat rule is refused (`403`, `valid-
 rather than saved without it: make repeating tasks in Todoist, where the rule is understood.
 
 Times are written as Todoist writes them: a task that is fixed to a time zone stays fixed, and
-anything else (including every new one) is a floating time in the zone set in Todoist. A change
+anything else (including every new one) is a floating time in the zone set in Todoist. Events go
+to the app in that zone (`DTSTART;TZID=…` with a `VTIMEZONE`), not as UTC, so the app shows and
+edits them in local time rather than GMT. `DAV_TIMEZONE` (optional, an IANA name such as
+`Europe/Paris`) overrides the zone set in Todoist. A change
 made in Todoist since the app last synced is a `412`, not an overwrite, because every event's
 ETag is a hash of the event as it would be written. Writes go through Todoist's Sync endpoint,
 because only there does a due date travel as a whole object (`{date, string, is_recurring}`).
@@ -859,7 +862,7 @@ public URL cannot serve as a pass-through for anyone else's token.
 
 1. **Merge.** The workflow deploys the worker as `dav-todoist`.
 2. **Set `DAV_ALLOWED_EMAILS`** on `dav-todoist` in the dashboard (Settings -> Variables and
-   Secrets) to the email you sign in to Todoist with. Optionally `DAV_DELETE`.
+   Secrets) to the email you sign in to Todoist with. Optionally `DAV_DELETE` and `DAV_TIMEZONE`.
 3. **Add it to a calendar app**:
 
    | Setting   | Value                                                                 |

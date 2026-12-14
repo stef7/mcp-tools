@@ -3,6 +3,7 @@
  * the few things a calendar app can do to them.
  */
 import { addCommand, spanOf, updateCommand, type Change, type Span } from "./model";
+import { validZone } from "./time";
 import { client, colourOf, TodoistError } from "./todoist";
 import type { Client, Project, Task, User } from "./todoist";
 
@@ -36,7 +37,8 @@ const hex = async (text: string) => {
 export const open = async (token: string, env: Env, zone?: string) => {
   const api: Client = client(token, env);
   const user: User = await api.user();
-  const tz = zone || user.tz_info?.timezone || "UTC";
+  // DAV_TIMEZONE, if set and real, else the zone set in Todoist, else UTC.
+  const tz = [zone, user.tz_info?.timezone].find((z) => z && validZone(z)) || "UTC";
   const kv = env.DAV_MAP;
   const key = (id: string) => `names:${user.id}:${id}`;
   /** One key per app UID, read with get. Hashed: a UID can be longer than a KV key may be. */
