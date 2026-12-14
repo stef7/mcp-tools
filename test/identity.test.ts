@@ -95,6 +95,23 @@ describe("private values", () => {
     expect(JSON.stringify(found)).not.toContain("my-real-site");
   });
 
+  it("match whole values only, so initials or a short name are not found inside other words", () => {
+    const hit = (text: string) =>
+      (check({ path: "core/x.ts", lines: lines(text), denylist: ["a b"] }) as Finding[]).length;
+    expect(hit("this is a big public repository")).toBe(0);
+    expect(hit("signed: A B, 14 Dec")).toBe(1);
+    const site = (text: string) =>
+      (
+        check({
+          path: "core/x.ts",
+          lines: lines(text),
+          denylist: ["real.example.net"],
+        }) as Finding[]
+      ).length;
+    expect(site("https://www.real.example.net/path")).toBe(1);
+    expect(site("unreal.example.net")).toBe(0);
+  });
+
   it("skip generated and vendored files", () => {
     expect(rules("package-lock.json", "someowner")).toEqual([]);
     expect(rules("workers/w/worker-configuration.d.ts", "someowner")).toEqual([]);

@@ -63,17 +63,20 @@ export const check = ({
   const out = [];
   const add = (n, rule, message) => out.push({ path, line: n, rule, message });
   const ownerWord = owner ? new RegExp(`(^|[^\\w-])${escape(owner)}([^\\w-]|$)`, "i") : null;
-  const private_ = denylist.map((v) => v.trim().toLowerCase()).filter(Boolean);
+  // Whole values only: a short value (initials, a first name) must not match inside other words.
+  const private_ = denylist
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .map((v) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(v)}(?![\\p{L}\\p{N}])`, "iu"));
   const own = email.trim().toLowerCase();
   const uaScope = !prose && UA_SCOPE.test(path);
   const fixtures = whole && /^(test\/|vitest\.config\.)/.test(path);
 
   for (let i = 0; i < lines.length; i++) {
     const { n, text } = lines[i];
-    const lower = text.toLowerCase();
 
     private_.forEach((v, k) => {
-      if (lower.includes(v))
+      if (v.test(text))
         add(n, "private-detail", `matches private entry #${k + 1}; use a placeholder.`);
     });
 

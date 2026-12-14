@@ -13,6 +13,7 @@
  * Private values (domains, names, addresses) are never written into the repository. They come
  * from the IDENTITY_DENYLIST environment variable (a repository secret in CI) and from a
  * `.identity-denylist` file at the root, which git ignores: one value per line, or comma-separated.
+ * A value matches in any case, as a whole: `J K` is found in "by J K" but not in "major key".
  * Lines added since a base are checked against them, so an older mention elsewhere in the
  * repository does not fail every run; a full run with no base checks every line.
  */
