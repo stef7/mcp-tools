@@ -11,8 +11,9 @@
  *   private-detail   a value from the private deny list (never printed; reported by its number)
  *   owner-login      the repository owner's GitHub login, or a link to their account or repo
  *   email            a real email address (only example.com, example.org and example.net pass)
- *   user-agent       a User-Agent that carries a link, an address or a contact: a tool name and
- *                    version, or a browser's string, is all a User-Agent should say
+ *   user-agent       a User-Agent of the code's own. Every request sends BROWSER_UA from
+ *                    core/web.ts: a name of our own, even a bare `tool/1.0`, is unique on GitHub
+ *                    and so leads back to this repository and its owner as surely as a link would
  */
 
 /** Files the user-agent rule reads: code that runs or ships, not tests or docs. */
@@ -25,11 +26,16 @@ export const SKIP =
 /** A line that sets or names a User-Agent. */
 const UA_LINE = /user-agent|\b[A-Z_]*UA\b\s*[=:]/i;
 
-/** What a User-Agent must not hold: a link, an address, a contact marker, an account. */
-const UA_BAD =
-  /https?:|\/\/|@|\+\s*https?|github|gitlab|\(\+|\b[\w-]+\.(com|org|net|dev|app|io|au|uk)\b/i;
+/**
+ * A User-Agent given as a string written in place, rather than as BROWSER_UA: as the value of
+ * the header in an object, as the second argument to a Headers set or append, or as what a
+ * constant named for one is assigned (also on the line after).
+ */
+const UA_OWN =
+  /(?:user-agent["']?\s*:\s*|(?:set|append)\(\s*["']user-agent["']\s*,\s*|\b[A-Z_]*(?:UA|USER_AGENT)\s*=\s*)["'`]/i;
 
-const LITERAL = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;
+/** The one place a User-Agent string is written: the browser one every request sends. */
+const UA_HOME = "core/web.ts";
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 /**
@@ -93,19 +99,15 @@ export const check = ({
       if (a === own || !fixtures) add(n, "email", "an email address; use you@example.com.");
     }
 
-    if (uaScope && UA_LINE.test(text)) {
-      // A User-Agent built over several lines: read the next few too.
-      const span = [text, ...lines.slice(i + 1, i + 4).map((l) => l.text)].join("\n");
-      const until = span.search(/;\s*$|\n\s*\n/m);
-      for (const m of (until > 0 ? span.slice(0, until + 1) : span).matchAll(LITERAL)) {
-        const value = m[1] ?? m[2] ?? m[3] ?? "";
-        if (UA_BAD.test(value))
-          add(
-            n,
-            "user-agent",
-            "a User-Agent with a link, address or contact; send a name and version only.",
-          );
-      }
+    if (uaScope && path !== UA_HOME && UA_LINE.test(text)) {
+      // A User-Agent written over several lines: read the next one too.
+      const span = [text, lines[i + 1]?.text ?? ""].join("\n");
+      if (UA_OWN.test(span))
+        add(
+          n,
+          "user-agent",
+          "a User-Agent of its own, which leads back here; send BROWSER_UA from core/web.ts.",
+        );
     }
   }
   return out;

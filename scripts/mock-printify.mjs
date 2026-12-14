@@ -109,7 +109,7 @@ createServer(async (req, res) => {
   log.push({ method: req.method, path: path + url.search, body, ua: req.headers["user-agent"] });
 
   // Printify turns away a request with no User-Agent before it looks at anything else.
-  if (!req.headers["user-agent"]?.startsWith("mcp-printify/"))
+  if (!req.headers["user-agent"])
     return send(res, 400, { error: "A User-Agent header is required." });
   if (req.headers.authorization !== `Bearer ${TOKEN}`)
     return send(res, 401, { error: "Unauthenticated." });

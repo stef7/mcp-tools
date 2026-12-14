@@ -12,7 +12,7 @@
 import { load as loadYaml } from "../../../core/vendor/js-yaml.mjs";
 import { buildIndex, type ArrayStyle, type Index, type Loaded } from "../../../core/openapi";
 import type { Ctx } from "../../../core/mcp";
-import { version } from "../package.json";
+import { BROWSER_UA } from "../../../core/web";
 
 export type Api = {
   /** The preset's name, or a slug of the spec's host for a spec given by URL. */
@@ -178,7 +178,7 @@ export const apisOf = (c: Ctx): { apis: Api[]; problems: string[] } => {
 /** How long an isolate keeps a spec before fetching it again. */
 const TTL_MS = 10 * 60_000;
 const MAX_BYTES = 25_000_000;
-const UA = `mcp-openapi/${version} (OpenAPI to MCP, on Cloudflare Workers)`;
+const UA = BROWSER_UA;
 
 const cache = new Map<string, { at: number; loaded: Promise<Loaded> }>();
 

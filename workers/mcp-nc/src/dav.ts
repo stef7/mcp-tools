@@ -7,8 +7,9 @@
  */
 import type { Ctx } from "../../../core/mcp";
 import { version } from "../package.json";
+import { BROWSER_UA } from "../../../core/web";
 
-export const UA = `mcp-nc/${version} (MCP server for Nextcloud calendars, on Cloudflare Workers)`;
+export const UA = BROWSER_UA;
 const TIMEOUT_MS = 30_000;
 
 export const NS = {

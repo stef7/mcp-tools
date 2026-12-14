@@ -8,9 +8,9 @@
  *
  * The token goes to Todoist and nowhere else, and no error that leaves this file repeats it.
  */
-import { version } from "../package.json";
+import { BROWSER_UA } from "../../../core/web";
 
-export const UA = `dav-todoist/${version} (Todoist as a CalDAV calendar, on Cloudflare Workers)`;
+export const UA = BROWSER_UA;
 const API = "https://api.todoist.com";
 const TIMEOUT_MS = 30_000;
 

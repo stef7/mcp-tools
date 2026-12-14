@@ -5,10 +5,11 @@
  * in `{success, result}` — including the failures, which come back as HTTP 200 with
  * success: false, so the status code alone tells you nothing.
  */
+import { BROWSER_UA } from "../../../core/web";
 const DEFAULT_BASE = "https://data.gov.au/data";
 /** The ACNC main register: https://data.gov.au/data/dataset/acnc-register */
 export const ACNC = "8fb32972-24e9-4c95-885e-7140be51be8a";
-const UA = "datagov-mcp/1.0";
+const UA = BROWSER_UA;
 
 export type Field = { id: string; type: string };
 export type Records = Record<string, unknown>[];
