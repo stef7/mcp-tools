@@ -11,6 +11,7 @@ core/egress.ts               smart (plain, unblocker-proxy, shelvick) / epctex /
 core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONNECT + TLS)
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
+core/drupal.ts               any Drupal site read from outside: detect, JSON:API, REST, sitemap, Views pages
 core/openapi.ts              OpenAPI 3.x / Swagger 2.0 read, searched and checked: mcp-openapi, mcp-printify
 core/vendor/js-yaml.mjs      YAML for specs written in it (nodeca/js-yaml 4.1.0, unmodified)
 test/                        vitest, run against mocks rather than anyone's live service
@@ -23,6 +24,7 @@ workers/mcp-abc-search/      ABC's Algolia index, transcripts included
 workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications
+workers/mcp-drupal/          any Drupal site, by whichever route it leaves open. Own door for now
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
@@ -37,6 +39,7 @@ workers/dav-todoist/         not MCP: Todoist's scheduled tasks as an editable C
 workers/mcp-mail/            a private inbox: mail forwarded to one address, kept in D1. Own door
 scripts/mock-wp.mjs          fake WordPress for local testing
 scripts/mock-ghost.mjs       fake Ghost, gated posts included
+scripts/mock-drupal.mjs      fake Drupal: one open site, one with only a listing page
 scripts/cf-tunnel-relay.mjs  runs on the Mac at the far end of the tunnel
 scripts/cf-tunnel-relay-menu.swift
                              CF Tunnel Relay.app: menu bar switch that runs the relay and cloudflared
@@ -475,6 +478,33 @@ An entry may carry `cookie` and `cookie_sig`: the values of the `ghost-members-s
 worker reads the page Ghost renders for that member, so gated posts come back in full, for
 everybody on the connector, until Ghost lets the session lapse (about six months). They are a
 login, so make `GHOST_SITES` a secret rather than a plain variable while it holds any.
+
+## Reading Drupal sites
+
+`mcp-drupal` reads any Drupal site without a login, by whichever route that site leaves open.
+Drupal sites differ a lot: one has an open JSON:API, the next only a search index its own pages
+call, the next nothing but HTML listing pages. `core/drupal.ts` finds out which, cheaply:
+
+1. the homepage: the Generator tag, the shortlink, asset paths, and the drupalSettings JSON,
+   where sites often name their own search or GraphQL endpoints
+2. JSON:API, at `/jsonapi`, then `/api/v1` and `/api` (the prefixes JSON:API Extras sites use)
+3. core REST on the homepage's node: `?_format=json`, `hal_json`, `xml` (406 means "off")
+4. robots.txt and the sitemap
+5. the exposed filter forms on listing pages, which every Drupal site with listings has
+
+Like `mcp-wp`, it has two modes:
+
+- `POST /` gives a fixed set of tools that take `site` and discover when called:
+  `discover_site`, `search`, `get`, `list_terms`, `search_listing`, `search_index`, `sitemap`.
+- `POST /?site=https://example.org` generates tools from that site's discovery: one
+  `search_<type>` per JSON:API content type, naming the fields it found, and `search_index` or
+  `sitemap` only where the site has them. Add `&listings=/news,/publications` to turn those
+  listing pages' filter forms into `search_<view>` tools whose arguments are the form's own
+  filters; select options can be given by label or ID.
+
+Discovery is cached for six hours per site. A 403, 429 or 520 from a site usually means a
+firewall refused this worker's requests, not that the route is missing; `discover_site` says
+which. It is not in the toolkit yet: bind it once its first deploy has created it.
 
 ## Running an election on Helios
 
