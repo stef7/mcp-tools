@@ -35,7 +35,7 @@ their account or to this repository, their name, an email address, and their own
 
 `npm run lint` (scripts/check-identity.mjs) enforces this. It runs on every commit through
 `.githooks/pre-commit` and `.githooks/commit-msg` (switched on by `npm install`), on every pull
-request (its title and description too), and on every push to `main` before anything deploys. It checks for the owner's login, real email addresses, and
+request (its title and description too), and on every push to `main` before anything deploys. It checks for the owner's login (everywhere but a pull request's description, which carries the agent attribution marker), real email addresses, and
 User-Agents with a link or address in them. The owner's private values (full name, personal
 addresses, domains) are never written here: they come from the `IDENTITY_DENYLIST` secret in CI,
 and locally from a git-ignored `.identity-denylist` file, one value a line. The check reports a

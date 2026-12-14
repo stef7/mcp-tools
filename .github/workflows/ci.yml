@@ -55,8 +55,7 @@ jobs:
           IDENTITY_DENYLIST: ${{ secrets.IDENTITY_DENYLIST }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: npm run lint -- ${BASE:+--base=$BASE}
-      # The owner's login is already on their own pull request, so only private values and email
-      # addresses count here. The text is read from the event, never echoed into a shell.
+      # The text is read from the event, never echoed into a shell.
       - name: Check the pull request's title and description
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v9
@@ -69,16 +68,18 @@ jobs:
             );
             const denylist = parseDenylist(process.env.IDENTITY_DENYLIST);
             const pr = context.payload.pull_request;
+            const owner = context.repo.owner;
             const found = [
-              ...check({ path: "title", lines: numbered(pr.title ?? ""), denylist, prose: true }),
-              // The agent attribution marker names the PR author's login, which the PR already shows.
+              ...check({ path: "title", lines: numbered(pr.title ?? ""), owner, denylist, prose: true }),
+              // The description alone may name the owner's login: it carries the agent attribution
+              // marker, on a page that shows its author anyway.
               ...check({
                 path: "description",
-                lines: numbered(pr.body ?? "").filter(
-                  (l) => !/^<!-- claude-projects-attribution: \{"github_login":"[\w-]+"\} -->$/.test(l.text.trim()),
-                ),
+                lines: numbered(pr.body ?? ""),
+                owner,
                 denylist,
                 prose: true,
+                allowOwner: true,
               }),
             ];
             for (const f of found) core.error(`${f.path}, line ${f.line}: ${f.rule}: ${f.message}`);
