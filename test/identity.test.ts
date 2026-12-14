@@ -64,21 +64,14 @@ describe("the owner's account", () => {
 });
 
 describe("the owner's login in prose", () => {
-  it("is caught in commit messages and titles, but allowed in a PR description", () => {
-    expect(rules("commit message", "Fix for someowner", { prose: true })).toEqual([
-      "1:owner-login",
-    ]);
-    expect(rules("description", "by someowner", { prose: true, allowOwner: true })).toEqual([]);
+  it("is allowed in commit messages and pull request text, where it is already shown", () => {
+    expect(rules("commit message", "Fix for someowner", { prose: true })).toEqual([]);
   });
 
   it("folds a deny-list entry equal to the login into the login rule", () => {
-    expect(
-      rules("description", "by SomeOwner", {
-        prose: true,
-        allowOwner: true,
-        denylist: ["someowner"],
-      }),
-    ).toEqual([]);
+    expect(rules("description", "by SomeOwner", { prose: true, denylist: ["someowner"] })).toEqual(
+      [],
+    );
     expect(rules("core/x.ts", "// SomeOwner", { denylist: ["someowner"] })).toEqual([
       "1:owner-login",
     ]);

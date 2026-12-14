@@ -47,10 +47,9 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * private values, `email` the committer's own address when known. With `whole` (a full run over
  * files already in the repository), test fixtures' addresses are let through; any line a change
  * adds is held to placeholders, tests included. With `prose` (a commit message, a pull request's
- * title or description) the User-Agent rule is off, since prose sends no request. With
- * `allowOwner` (a pull request's description only, which carries the agent attribution marker and
- * sits on a page that shows its author anyway) the owner's login may appear. The login is always
- * checked by its own rule, so a deny-list entry equal to it is folded into that rule.
+ * title or description) only private values and addresses count: the owner's login is already on
+ * their own commits and pull requests, and prose sends no request. The login is checked by its own
+ * rule in files, so a deny-list entry equal to it is folded into that rule and not used for prose.
  */
 export const check = ({
   path,
@@ -60,7 +59,6 @@ export const check = ({
   email = "",
   whole = false,
   prose = false,
-  allowOwner = false,
 }) => {
   if (SKIP.test(path)) return [];
   const out = [];
@@ -83,7 +81,7 @@ export const check = ({
         add(n, "private-detail", `matches private entry #${k + 1}; use a placeholder.`);
     });
 
-    if (!allowOwner && ownerWord?.test(text))
+    if (!prose && ownerWord?.test(text))
       add(n, "owner-login", "names the repository owner's account; leave it out.");
 
     for (const [addr] of text.matchAll(EMAIL)) {
