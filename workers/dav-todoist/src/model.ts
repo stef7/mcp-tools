@@ -15,7 +15,8 @@
  *
  */
 import { DAY, isoDate, isoIn, parseWhen, validZone, wallToInstant } from "./time";
-import { icalDate, icalDateTime, parseDuration, parseIcal } from "./time";
+import { icalDate, icalDateTime, instantToWall, parseDuration, parseIcal } from "./time";
+import { isUtc, vtimezone } from "./vtimezone";
 import * as ical from "./ical";
 import type { Command, Due, Task } from "./todoist";
 import { taskUrl } from "./todoist";
@@ -58,8 +59,22 @@ const stamp = (task: Task) => {
   return `${icalDateTime(Math.floor(t / 1000) * 1000)}Z`;
 };
 
-/** The calendar object for a task. Deterministic, so a hash of it is a fair ETag. */
-export const toIcs = (task: Task, span: Span, names: Names) => {
+/**
+ * The zone a timed task's event is written in: the task's own, if it is fixed to one, else `tz`
+ * (the zone set in Todoist, or DAV_TIMEZONE). Null: write it as a UTC time.
+ */
+export const zoneFor = (task: Task, tz: string) => {
+  const own = task.due?.timezone;
+  const zone = own && validZone(own) ? own : tz;
+  return validZone(zone) && !isUtc(zone) ? zone : null;
+};
+
+/**
+ * The calendar object for a task. Deterministic, so a hash of it is a fair ETag. A timed event
+ * is written in its zone, with that zone's VTIMEZONE, so apps show and edit it in that zone.
+ */
+export const toIcs = (task: Task, span: Span, names: Names, tz: string) => {
+  const zone = span.allDay ? null : zoneFor(task, tz);
   const e: ical.Comp = { name: "VEVENT", props: [], comps: [] };
   const add = (name: string, value: string, params = "") => e.props.push({ name, params, value });
   add("UID", names.uid);
@@ -68,6 +83,9 @@ export const toIcs = (task: Task, span: Span, names: Names) => {
   if (span.allDay) {
     add("DTSTART", icalDate(span.start), ";VALUE=DATE");
     add("DTEND", icalDate(span.end), ";VALUE=DATE");
+  } else if (zone) {
+    add("DTSTART", icalDateTime(instantToWall(span.start, zone)), `;TZID=${zone}`);
+    add("DTEND", icalDateTime(instantToWall(span.end, zone)), `;TZID=${zone}`);
   } else {
     add("DTSTART", `${icalDateTime(span.start)}Z`);
     add("DTEND", `${icalDateTime(span.end)}Z`);
@@ -86,7 +104,7 @@ export const toIcs = (task: Task, span: Span, names: Names) => {
       { name: "PRODID", params: "", value: "-//dav-todoist//Todoist as CalDAV//EN" },
       { name: "CALSCALE", params: "", value: "GREGORIAN" },
     ],
-    comps: [e],
+    comps: zone ? [vtimezone(zone, span.start), e] : [e],
   };
   return ical.serialise(cal);
 };
