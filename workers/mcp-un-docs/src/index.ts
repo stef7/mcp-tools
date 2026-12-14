@@ -1,14 +1,14 @@
 /**
  * mcp-un-docs — four UN document sources behind one connector.
  *
- *   un_docs_unispal_search    UNISPAL, the Palestine-specific curated collection (WordPress)
+ *   un_docs_unispal_search    UNISPAL, the Palestine-specific curated collection (its search page)
  *   un_docs_unispal_document  one UNISPAL document, full text plus resolved taxonomy names
  *   un_docs_unispal_terms     UNISPAL taxonomy terms, to find the IDs the search filters take
  *   un_docs_undl_search       the UN Digital Library, everything official since 1946 (Invenio)
  *   un_docs_undocs_resolve    a document symbol -> its PDF on ODS, in one of the six languages
  *   un_docs_rightdocs_search  Human Rights Council resolutions, with sponsors and vote counts
  *
- * All six read public APIs; none needs a key.
+ * All six read public pages or APIs; none needs a key.
  */
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
@@ -22,37 +22,21 @@ import {
   truncate,
   UNDL,
   UNDL_LANG,
-  UNISPAL,
-  wpDate,
-  wpFail,
 } from "./backends";
+import {
+  parseUnispalDocument,
+  parseUnispalSearch,
+  parseUnispalTerms,
+  UNISPAL_FILTER,
+  UNISPAL_SITE,
+  UNISPAL_TAXONOMY,
+  unispalSearchUrl,
+  unispalSlug,
+  type UnispalTaxonomy,
+} from "./unispal";
 
-/** Friendly argument name -> the UNISPAL query parameter. Only the three that differ. */
-const UNISPAL_FILTER: Record<string, string> = {
-  source: "document-source",
-  subject: "document-subject",
-  category: "document-category",
-};
-const TAXONOMIES = [
-  "document-source",
-  "document-subject",
-  "document-category",
-  "country",
-  "entity",
-  "committee-meeting",
-  "document-language",
-] as const;
+const TAXONOMIES = Object.keys(UNISPAL_TAXONOMY) as UnispalTaxonomy[];
 
-type WpDoc = {
-  id: number;
-  title?: { rendered?: string };
-  excerpt?: { rendered?: string };
-  content?: { rendered?: string };
-  date?: string;
-  link?: string;
-  _embedded?: { "wp:term"?: { name?: string; taxonomy?: string }[][] };
-} & Record<string, unknown>;
-type WpTerm = { id: number; name: string; slug: string; count: number };
 type UndlFile = { name?: string; description?: string; url?: string };
 type UndlRec = {
   recid?: number;
@@ -63,8 +47,6 @@ type UndlRec = {
   physical_description?: { pagination?: string };
   subject?: { term?: string }[];
 };
-
-const ids = (d: WpDoc, taxonomy: string) => (d[taxonomy] as number[] | undefined) ?? [];
 
 export default mcpWorker({
   ...cfg,
@@ -80,114 +62,81 @@ export default mcpWorker({
     unispal_search: tool({
       description:
         "Search UNISPAL, the UN Information System on the Question of Palestine: a curated " +
-        "collection of Palestine-related UN documents kept by the Division for Palestinian " +
-        "Rights. Filters take taxonomy term IDs.\n" +
-        "Sources: SR OPT (Albanese)=6854, SR OPT (all)=2025, COI OPT=6815, ICJ=1777, " +
-        "OHCHR=1825, Amnesty=2541, B'Tselem=2677, Al-Haq=5435, SR Freedom of Expression=5990, " +
-        "SR Housing=5073, SR Food=6841, SR Torture=5847, SR Human Rights Defenders=4570, " +
-        "SR Racism=6684, SR Executions=5465, SR Education=6863, SR Health=6822, SR IDPs=6726, " +
-        "SR Counter-terrorism=6681, SR Assembly=6805, SR Water=6840, SR Women=4754, " +
-        "SR Judges=6811, Al Mezan=5539, Addameer=5943, Badil=3377.\n" +
-        "Categories: Report=1323, Advisory Opinion=1614, Statement=1338, GA Resolution=4676, " +
-        "Letter=2841, Briefing=2197, Annual Report=3181, Monthly Bulletin=1566, " +
-        "Meeting Record=2625, Factsheet=2449, Non-UN Document=6994.\n" +
-        "Use unispal_terms for anything not listed here.",
+        "collection of Palestine-related UN and NGO documents kept by the Division for " +
+        "Palestinian Rights. Newest first, 30 a page. Filters take taxonomy term IDs.\n" +
+        "Sources: SR OPT=1281 (older entries 730), COI OPT=1253 (also 1355), ICJ=711, ICC=779, " +
+        "OHCHR=714, Security Council=702, General Assembly=703, Secretary-General=902, " +
+        "Amnesty=758, HRW=774, B'Tselem=768, Al-Haq=915, Al Mezan=946, Addameer=1067, " +
+        "Badil=826, SR Torture=1032, SR Food=1272, SR Housing=892, SR Expression=1089, " +
+        "SR Executions=922, SR Racism=1212, SR Counter-terrorism=1211, SR IDPs=1217, " +
+        "SR Human Rights Defenders=874, SR Violence against Women=881, SR Health=1258.\n" +
+        "Categories: Report=312, Special Rapporteur Report=445, Advisory Opinion=321, " +
+        "Order=474, Statement=315, Press Release=314, GA resolution=447, SC resolution=442, " +
+        "Letter=369, Briefing=325, Annual report=399, Monthly Bulletin=316, " +
+        "Meeting record=347, Non-UN Document=494.\n" +
+        "Subjects include Genocide=254, Occupation=152, Gaza Strip=171, West Bank=244, " +
+        "Settlements=181, Torture=208.\n" +
+        "Use unispal_terms for anything not listed here. The IDs changed when UNISPAL moved " +
+        "from WordPress in December 2026, so IDs from before then do not work.",
       input: {
         type: "object",
         properties: {
           search: { type: "string", description: "Free text query." },
-          source: { type: "integer", description: "document-source term ID, e.g. 6854." },
-          subject: { type: "integer", description: "document-subject term ID." },
-          category: { type: "integer", description: "document-category term ID, e.g. 1323." },
+          symbol: { type: "string", description: "UN document symbol, e.g. A/HRC/61/71." },
+          source: { type: "integer", description: "document-source term ID, e.g. 1281." },
+          subject: { type: "integer", description: "document-subject term ID, e.g. 254." },
+          category: { type: "integer", description: "document-category term ID, e.g. 312." },
           country: { type: "integer", description: "country term ID." },
           entity: { type: "integer", description: "entity term ID." },
-          after: {
-            type: "string",
-            description: "Published after this: YYYY-MM-DD (midnight) or YYYY-MM-DDTHH:MM:SS.",
-          },
-          before: {
-            type: "string",
-            description: "Published before this: YYYY-MM-DD (midnight) or YYYY-MM-DDTHH:MM:SS.",
-          },
-          per_page: { type: "integer", description: "Results per page, max 100. Default 10." },
-          page: { type: "integer", description: "Page number. Default 1." },
-          orderby: {
-            type: "string",
-            enum: ["date", "relevance", "title", "modified"],
-            description: "Sort field. Default date, always descending.",
-          },
+          language: { type: "integer", description: "document-language term ID." },
+          after: { type: "string", description: "Published on or after this date, YYYY-MM-DD." },
+          before: { type: "string", description: "Published on or before this date, YYYY-MM-DD." },
+          page: { type: "integer", description: "Page number, 30 results a page. Default 1." },
+          oldest_first: { type: "boolean", description: "Sort oldest first. Default false." },
         },
       },
-      async run({ per_page = 10, page = 1, orderby = "date", ...filters }) {
-        for (const k of ["after", "before"] as const)
-          if (typeof filters[k] === "string") filters[k] = wpDate(filters[k]);
-        const url = new URL(`${UNISPAL}/document`);
-        for (const [k, v] of Object.entries(filters))
-          if (v !== undefined) url.searchParams.set(UNISPAL_FILTER[k] ?? k, String(v));
-        url.searchParams.set("per_page", String(Math.min(per_page, 100)));
-        url.searchParams.set("page", String(page));
-        url.searchParams.set("orderby", orderby);
-        url.searchParams.set("order", "desc");
-
+      async run({ search, symbol, after, before, page = 1, oldest_first, ...filters }) {
+        const terms: Partial<Record<UnispalTaxonomy, number[]>> = {};
+        for (const [arg, tax] of Object.entries(UNISPAL_FILTER)) {
+          const id = filters[arg as keyof typeof UNISPAL_FILTER];
+          if (id !== undefined) terms[tax] = [id];
+        }
+        const url = unispalSearchUrl({ search, symbol, after, before, terms, page, oldest_first });
         const res = await get(url);
-        if (!res.ok) return wpFail(res);
-        const docs = (await res.json()) as WpDoc[];
-        return {
-          total: res.headers.get("X-WP-Total") ?? "?",
-          total_pages: res.headers.get("X-WP-TotalPages") ?? "?",
-          page,
-          results: docs.map((d) => {
-            const title = toMarkdown(d.title?.rendered);
-            return {
-              id: d.id,
-              title,
-              title_doc_symbol: symbolIn(title),
-              date: d.date?.split("T")[0],
-              link: d.link,
-              excerpt: truncate(toMarkdown(d.excerpt?.rendered), 4000),
-              source_ids: ids(d, "document-source"),
-              subject_ids: ids(d, "document-subject"),
-              category_ids: ids(d, "document-category"),
-            };
-          }),
-        };
+        if (!res.ok) return { error: `UNISPAL ${res.status}`, url: url.href };
+        return { page, url: url.href, ...parseUnispalSearch(await res.text()) };
       },
     }),
 
     unispal_document: tool({
       description:
-        "Fetch one UNISPAL document by post ID: full text as plain text, the names of every " +
-        "taxonomy term on it, its date and its link. Use it to read something unispal_search " +
-        "turned up.",
+        "Fetch one UNISPAL document: full text, the name and ID of every taxonomy term on it, " +
+        "its date, the original source URL and its PDFs. Pass the slug or link that " +
+        "unispal_search returned.",
       input: {
         type: "object",
-        required: ["id"],
-        properties: { id: { type: "integer", description: "UNISPAL document post ID." } },
+        required: ["slug"],
+        properties: {
+          slug: {
+            type: "string",
+            description:
+              "The document's slug, e.g. coi-report-23jun26, or its full " +
+              "https://www.un.org/unispal/en/document/... link.",
+          },
+        },
       },
-      async run({ id }) {
-        const res = await get(`${UNISPAL}/document/${id}?_embed`);
-        if (!res.ok) return wpFail(res);
-        const d = (await res.json()) as WpDoc;
-        const title = toMarkdown(d.title?.rendered);
-        const content = toMarkdown(d.content?.rendered);
-        // Each embedded group carries its own `taxonomy`, so read that rather than trusting
-        // the order WordPress happened to embed them in.
-        const named: Record<string, string[]> = {};
-        for (const group of d._embedded?.["wp:term"] ?? [])
-          for (const t of group ?? [])
-            if (t.name && t.taxonomy) (named[t.taxonomy] ??= []).push(t.name);
+      async run({ slug: input }) {
+        const slug = unispalSlug(input);
+        if (!slug) return { error: `Not a UNISPAL document slug or link: ${input}` };
+        const link = `${UNISPAL_SITE}/document/${slug}`;
+        const res = await get(link);
+        if (!res.ok) return { error: `UNISPAL ${res.status}`, link };
+        const { content, ...doc } = await parseUnispalDocument(await res.text());
         return {
-          id: d.id,
-          title,
-          title_doc_symbol: symbolIn(title),
-          date: d.date?.split("T")[0],
-          link: d.link,
-          countries: named["country"] ?? [],
-          categories: named["document-category"] ?? [],
-          sources: named["document-source"] ?? [],
-          subjects: named["document-subject"] ?? [],
-          entities: named["entity"] ?? [],
-          languages: named["document-language"] ?? [],
+          slug,
+          link,
+          ...doc,
+          title_doc_symbol: symbolIn(doc.title),
           content: truncate(content, 150000),
           content_chars: content.length,
         };
@@ -197,32 +146,22 @@ export default mcpWorker({
     unispal_terms: tool({
       description:
         "List or search UNISPAL taxonomy terms, to find the IDs the search filters want. " +
-        "Most-used terms come first, so searching document-source for 'commission of inquiry' " +
-        "puts the COI term at the top.",
+        "Terms come in alphabetical order, as the site's own filter lists give them.",
       input: {
         type: "object",
         required: ["taxonomy"],
         properties: {
           taxonomy: { type: "string", enum: TAXONOMIES, description: "Which taxonomy to read." },
-          search: { type: "string", description: "Filter terms by name." },
-          per_page: { type: "integer", description: "Results per page, max 100. Default 20." },
-          page: { type: "integer", description: "Page number." },
+          search: { type: "string", description: "Keep terms whose name contains this." },
         },
       },
-      async run({ taxonomy, search, per_page = 20, page = 1 }) {
-        const url = new URL(`${UNISPAL}/${taxonomy}`);
-        if (search) url.searchParams.set("search", search);
-        url.searchParams.set("per_page", String(Math.min(per_page, 100)));
-        url.searchParams.set("page", String(page));
-        url.searchParams.set("orderby", "count");
-        url.searchParams.set("order", "desc");
-        const res = await get(url);
+      async run({ taxonomy, search }) {
+        const res = await get(`${UNISPAL_SITE}/documents`);
         if (!res.ok) return { error: `UNISPAL ${res.status}` };
-        const terms = (await res.json()) as WpTerm[];
-        return {
-          taxonomy,
-          results: terms.map(({ id, name, slug, count }) => ({ id, name, slug, count })),
-        };
+        const all = parseUnispalTerms(await res.text())[taxonomy] ?? [];
+        const q = search?.toLowerCase();
+        const results = q ? all.filter((t) => t.name.toLowerCase().includes(q)) : all;
+        return { taxonomy, total: results.length, results };
       },
     }),
 
@@ -371,7 +310,7 @@ export default mcpWorker({
           probe_content_type,
           api_url,
           search_ohchr: `https://www.ohchr.org/en/search?query=${q}`,
-          search_unispal: `https://www.un.org/unispal/?s=${q}`,
+          search_unispal: `${UNISPAL_SITE}/documents?uw_symbol=${q}`,
           search_undl: `${UNDL}/search?p=${q}`,
         };
       },
