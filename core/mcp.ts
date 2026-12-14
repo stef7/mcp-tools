@@ -232,7 +232,12 @@ const err = (message: string): Result => ({
   content: [{ type: "text", text: message }],
   isError: true,
 });
-const isResult = (v: unknown): v is Result => typeof v === "object" && v !== null && "content" in v;
+/**
+ * A tool's own finished result, passed through as it is. Only an array `content` counts: a tool
+ * whose data has a `content` field of its own (a document's text, say) is data to wrap.
+ */
+export const isResult = (v: unknown): v is Result =>
+  typeof v === "object" && v !== null && Array.isArray((v as { content?: unknown }).content);
 const DEFAULT_NOTE = "Changes data rather than only reading it.";
 
 const CONFIRM = {
