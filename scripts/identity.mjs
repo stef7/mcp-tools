@@ -47,8 +47,10 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * private values, `email` the committer's own address when known. With `whole` (a full run over
  * files already in the repository), test fixtures' addresses are let through; any line a change
  * adds is held to placeholders, tests included. With `prose` (a commit message, a pull request's
- * title and description) only private values and addresses count: the owner's login is already
- * on their own commits and pull requests, and prose sends no User-Agent.
+ * title or description) the User-Agent rule is off, since prose sends no request. With
+ * `allowOwner` (a pull request's description only, which carries the agent attribution marker and
+ * sits on a page that shows its author anyway) the owner's login may appear. The login is always
+ * checked by its own rule, so a deny-list entry equal to it is folded into that rule.
  */
 export const check = ({
   path,
@@ -58,6 +60,7 @@ export const check = ({
   email = "",
   whole = false,
   prose = false,
+  allowOwner = false,
 }) => {
   if (SKIP.test(path)) return [];
   const out = [];
@@ -66,7 +69,7 @@ export const check = ({
   // Whole values only: a short value (initials, a first name) must not match inside other words.
   const private_ = denylist
     .map((v) => v.trim())
-    .filter(Boolean)
+    .filter((v) => v && v.toLowerCase() !== owner.toLowerCase())
     .map((v) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(v)}(?![\\p{L}\\p{N}])`, "iu"));
   const own = email.trim().toLowerCase();
   const uaScope = !prose && UA_SCOPE.test(path);
@@ -80,7 +83,7 @@ export const check = ({
         add(n, "private-detail", `matches private entry #${k + 1}; use a placeholder.`);
     });
 
-    if (!prose && ownerWord?.test(text))
+    if (!allowOwner && ownerWord?.test(text))
       add(n, "owner-login", "names the repository owner's account; leave it out.");
 
     for (const [addr] of text.matchAll(EMAIL)) {

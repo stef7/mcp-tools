@@ -73,7 +73,9 @@ if (message) {
     .split("\n")
     .map((l) => (l.startsWith("#") ? "" : l))
     .join("\n");
-  report(check({ path: "commit message", lines: numbered(text), denylist, email, prose: true }));
+  report(
+    check({ path: "commit message", lines: numbered(text), owner, denylist, email, prose: true }),
+  );
 } else if (staged) {
   const diff = git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff");
   for (const [path, lines] of Object.entries(addedLines(diff)))
@@ -101,6 +103,7 @@ if (message) {
         check({
           path: `commit ${sha.slice(0, 7)} message`,
           lines: numbered(text),
+          owner,
           denylist,
           prose: true,
         }),
