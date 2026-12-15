@@ -16,35 +16,43 @@ const rules = (path: string, text: string, opts: object = {}) =>
   );
 
 describe("user agents", () => {
-  it("refuse a link, an address or a contact", () => {
+  it("refuse any of the code's own, even a bare name and version", () => {
     expect(rules("core/x.ts", 'export const UA = "tool (+https://github.com/a/b)";')).toEqual([
       "1:user-agent",
     ]);
     expect(
       rules("workers/w/src/a.ts", `headers: { "User-Agent": "tool/1.0 (${REAL})" }`),
     ).toContain("1:user-agent");
-    expect(rules("core/x.ts", 'const UA = "datagov/1.0 (+https://workers.dev)";')).toEqual([
+    expect(rules("core/x.ts", 'const UA = "datagov/1.0";')).toEqual(["1:user-agent"]);
+    expect(rules("core/x.ts", "const UA = `tool/${version} (on Cloudflare Workers)`;")).toEqual([
       "1:user-agent",
     ]);
+    expect(rules("scripts/x.mjs", 'headers.set("user-agent", "tool")')).toEqual(["1:user-agent"]);
   });
 
-  it("read a User-Agent written over several lines", () => {
-    expect(
-      rules("core/x.ts", 'export const BOT_UA =\n  "tool/1.0 " +\n  "(see example.org)";'),
-    ).toEqual(["1:user-agent"]);
+  it("read a User-Agent written over two lines", () => {
+    expect(rules("core/x.ts", 'export const BOT_UA =\n  "tool/1.0";')).toEqual(["1:user-agent"]);
   });
 
-  it("let a name, a version or a browser's string through", () => {
-    expect(rules("core/x.ts", "const UA = `tool/${version} (on Cloudflare Workers)`;")).toEqual([]);
+  it("let BROWSER_UA through, where it is written and where it is sent", () => {
     expect(
       rules(
         "core/web.ts",
-        'export const BROWSER_UA =\n  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +\n  "Chrome/124.0 Safari/537.36";',
+        'export const BROWSER_UA =\n  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +\n  "Chrome/159.0.0.0 Safari/537.36";',
       ),
     ).toEqual([]);
-    expect(rules("core/x.ts", 'headers: { "User-Agent": UA, Accept: "application/json" }')).toEqual(
-      [],
-    );
+    expect(rules("core/x.ts", 'headers: { "User-Agent": BROWSER_UA, Accept: "a/b" }')).toEqual([]);
+    expect(rules("core/x.ts", "export const UA = BROWSER_UA;")).toEqual([]);
+    expect(rules("core/x.ts", 'const FORWARD = ["user-agent", "accept"];')).toEqual([]);
+  });
+
+  it("let one the owner kept through, marked on the line before", () => {
+    expect(
+      rules("workers/w/src/a.ts", '// identity: own UA — their own server\nconst UA = "tool/1.0";'),
+    ).toEqual([]);
+    expect(rules("workers/w/src/a.ts", '// some other note\nconst UA = "tool/1.0";')).toEqual([
+      "2:user-agent",
+    ]);
   });
 
   it("are only checked in code that runs", () => {

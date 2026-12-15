@@ -25,7 +25,7 @@ const METHODS = ["get", "post", "put", "patch", "delete"];
 const from = process.argv[2];
 const raw = from
   ? readFileSync(from, "utf8")
-  : await fetch(SOURCE, { headers: { "User-Agent": "mcp-printify-vendor" } }).then((r) => {
+  : await fetch(SOURCE).then((r) => {
       if (!r.ok) throw new Error(`${SOURCE} answered HTTP ${r.status}`);
       return r.text();
     });

@@ -8,6 +8,7 @@
 import type { Ctx } from "../../../core/mcp";
 import { version } from "../package.json";
 
+// identity: own UA — the owner chose to keep it: sent only to their own Nextcloud (PR 85).
 export const UA = `mcp-nc/${version} (MCP server for Nextcloud calendars, on Cloudflare Workers)`;
 const TIMEOUT_MS = 30_000;
 

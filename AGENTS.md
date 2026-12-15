@@ -28,16 +28,19 @@ Nothing in a request may identify the owner: not in a User-Agent or any other he
 string, a body, or an error report sent elsewhere. That rules out their GitHub login, a link to
 their account or to this repository, their name, an email address, and their own domains.
 
-- A User-Agent is a tool name and version, such as `mcp-example/1.2`, or a browser's own string.
-  Never add the `(+https://…)` contact link that crawler etiquette suggests: a public link still
-  ties every request to a person.
+- Every request sends `BROWSER_UA` from core/web.ts as its User-Agent, and nothing else. A name
+  of our own, even a bare `tool/1.0`, is unique on GitHub, so a search for it leads straight to
+  this repository and its owner. Never add the `(+https://…)` contact link that crawler etiquette
+  suggests either. If an API's terms require a User-Agent of its own, ask the owner first.
+  The owner kept their own for mcp-nc and dav-todoist. Each is marked by a comment holding
+  `identity: own UA` on the line before, and only the owner decides to add another.
 - The same goes for test fixtures and examples: use `example.org`, `you@example.com`.
 
 `npm run lint` (scripts/check-identity.mjs) enforces this. It runs on every commit through
 `.githooks/pre-commit` and `.githooks/commit-msg` (switched on by `npm install`), on every pull
 request (its title and description too), and on every push to `main` before anything deploys.
-In files it checks for the owner's login, real email addresses, and User-Agents with a link or
-address in them; in commit messages and pull request text, which already show the owner's login,
+In files it checks for the owner's login, real email addresses, and any User-Agent other than
+`BROWSER_UA`; in commit messages and pull request text, which already show the owner's login,
 it checks for real email addresses and private values only. The owner's private values (full name, personal
 addresses, domains) are never written here: they come from the `IDENTITY_DENYLIST` secret in CI,
 and locally from a git-ignored `.identity-denylist` file, one value a line. The check reports a

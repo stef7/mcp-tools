@@ -15,6 +15,7 @@ import Worker from "../workers/mcp-printify/src/index";
 import { buildIndex, loadSpec, resolve, search } from "../workers/mcp-printify/src/spec";
 import { blocked, printifyTools, report, shape } from "../workers/mcp-printify/src/tools";
 import type { Ctx } from "../core/mcp";
+import { BROWSER_UA } from "../core/web";
 
 const base = inject("printifyBase");
 const TOKEN = inject("printifyToken");
@@ -527,9 +528,9 @@ describe("validation against the spec", () => {
 });
 
 describe("the token and the User-Agent", () => {
-  it("sends a User-Agent that says what is calling", async () => {
+  it("sends the shared browser User-Agent, which names nothing", async () => {
     await api("GET", "/v1/shops.json");
-    expect((await requests())[0]!.ua).toMatch(/^mcp-printify\/\d+\.\d+\.\d+ \(/);
+    expect((await requests())[0]!.ua).toBe(BROWSER_UA);
   });
 
   it("keeps the token out of an error Printify echoes it in", async () => {

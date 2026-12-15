@@ -4,9 +4,8 @@
  * Nothing here throws, and nothing it returns contains the credential.
  */
 import type { BodyKind, Schema } from "../../../core/openapi";
-import { version } from "../package.json";
+import { BROWSER_UA as UA } from "../../../core/web";
 
-const UA = `mcp-openapi/${version} (OpenAPI to MCP, on Cloudflare Workers)`;
 const RETRIES = 2;
 const MAX_WAIT_S = 10;
 const TIMEOUT_MS = 30_000;

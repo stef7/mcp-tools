@@ -10,9 +10,10 @@
  * form, scrapes the csrf_token, and submits forms the way the browser would.
  */
 import { extractCsrfToken, extractFormErrors, stripTags } from "./html";
+import { BROWSER_UA as USER_AGENT } from "../../../core/web";
 
 export const REQUEST_TIMEOUT_MS = 60_000;
-export const USER_AGENT = "mcp-helios/1.0";
+export { USER_AGENT };
 
 export type HeliosConfig = {
   /** Base URL of the Helios server, no trailing slash. */

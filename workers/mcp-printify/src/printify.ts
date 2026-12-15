@@ -3,10 +3,10 @@
  * turns every way a request can go wrong into a value. Nothing here throws, and nothing it
  * returns can contain the token.
  */
-import { version } from "../package.json";
+import { BROWSER_UA as UA } from "../../../core/web";
 
 /** Printify rejects requests without a User-Agent, and a Worker sends none unless told to. */
-export const UA = `mcp-printify/${version} (MCP server for the Printify API, on Cloudflare Workers)`;
+export { UA };
 
 /** Tries after the first, for a 429 only. */
 const RETRIES = 3;

@@ -14,6 +14,7 @@
  * anything; it is not a secret.
  */
 import type { Creds } from "./wp";
+import { BROWSER_UA } from "../../../core/web";
 
 type Meta = { user: string; as?: string; at: number };
 export type Saved = Meta & { host: string };
@@ -123,7 +124,7 @@ export const check = async (
   const pass = creds.pass.replace(/\s+/g, "");
   const headers = {
     Accept: "application/json",
-    "User-Agent": "mcp-wp",
+    "User-Agent": BROWSER_UA,
     Authorization: "Basic " + btoa(`${creds.user}:${pass}`),
   };
   const woo = /^ck_/.test(creds.user);
