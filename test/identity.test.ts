@@ -38,7 +38,7 @@ describe("user agents", () => {
     expect(
       rules(
         "core/web.ts",
-        'export const BROWSER_UA =\n  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +\n  "Chrome/124.0 Safari/537.36";',
+        'export const BROWSER_UA =\n  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " +\n  "Chrome/159.0.0.0 Safari/537.36";',
       ),
     ).toEqual([]);
     expect(rules("core/x.ts", 'headers: { "User-Agent": BROWSER_UA, Accept: "a/b" }')).toEqual([]);

@@ -1,13 +1,14 @@
 /** Bits every worker that touches the open web ends up needing. */
 
 /**
- * For third-party sites that refuse or challenge anything that does not look like a browser.
- * A worker talking to a site that *should* recognise it sends its own name instead — see the
- * `User-Agent` mcp-wp sets, which exists so a site can allowlist it.
+ * The User-Agent every worker sends: Chrome 159 on a Mac, in the reduced form real Chrome sends
+ * (macOS frozen at 10_15_7, minor versions zeroed). A name of our own would be unique on GitHub
+ * and lead back to this repository; see "Never identify the owner" in AGENTS.md. Bump the version
+ * now and then, so it stays among what browsers send.
  */
 export const BROWSER_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) " +
-  "Chrome/124.0 Safari/537.36";
+  "Chrome/159.0.0.0 Safari/537.36";
 
 /**
  * HTML to readable plain text. Block endings become line breaks so paragraphs survive, scripts
