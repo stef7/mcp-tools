@@ -4,8 +4,8 @@
  * and Memento TimeGate hands back the Wayback homepage for out-of-range dates, so neither is
  * used — `nearest_capture` replaces both.
  */
-import { BROWSER_UA } from "../../../core/web";
-export const UA = BROWSER_UA;
+import { BROWSER_UA as UA } from "../../../core/web";
+export { UA };
 export const CDX = "https://web.archive.org/cdx/search/cdx";
 export const TIMEMAP = "https://web.archive.org/web/timemap/json";
 

@@ -2,9 +2,9 @@
  * The services behind mcp-un-docs, and the bits of parsing they share. All are public and
  * read-only; none takes a key. UNISPAL's own parsing is in unispal.ts.
  */
-import { BROWSER_UA, stripHtml, truncate } from "../../../core/web";
+import { BROWSER_UA as UA, stripHtml, truncate } from "../../../core/web";
 
-export const UA = BROWSER_UA;
+export { UA };
 export const UNDL = "https://digitallibrary.un.org";
 
 export const get = (url: URL | string) => fetch(url, { headers: { "User-Agent": UA } });

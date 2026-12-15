@@ -3,10 +3,10 @@
  * turns every way a request can go wrong into a value. Nothing here throws, and nothing it
  * returns can contain the token.
  */
-import { BROWSER_UA } from "../../../core/web";
+import { BROWSER_UA as UA } from "../../../core/web";
 
 /** Printify rejects requests without a User-Agent, and a Worker sends none unless told to. */
-export const UA = BROWSER_UA;
+export { UA };
 
 /** Tries after the first, for a 429 only. */
 const RETRIES = 3;

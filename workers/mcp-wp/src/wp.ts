@@ -1,6 +1,6 @@
 /** WordPress: discovery, credentials, and the read/write operations every tool boils down to. */
 import type { Ctx } from "../../../core/mcp";
-import { BROWSER_UA, stripHtml, truncate } from "../../../core/web";
+import { BROWSER_UA as UA, stripHtml, truncate } from "../../../core/web";
 import { list, load } from "./logins";
 
 // ─── Shapes ────────────────────────────────────────────────────────────────────────────────────
@@ -206,9 +206,6 @@ export const needsLogin = (base: string, email?: string) => {
 };
 
 // ─── HTTP ──────────────────────────────────────────────────────────────────────────────────────
-/** Workers send no User-Agent unless asked to, and some hosts redirect or challenge requests
- *  without one. The shared browser one, so nothing sent names this worker. */
-const UA = BROWSER_UA;
 
 type Json = Record<string, unknown> | unknown[];
 type WpError = { code?: string; message?: string; data?: { status?: number } };
