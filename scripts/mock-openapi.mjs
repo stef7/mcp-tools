@@ -125,6 +125,8 @@ createServer(async (req, res) => {
     return send(res, 200, { ok: true });
   }
   if (url.pathname === "/specs/openai-ads.json") return send(res, 200, ADS.toString());
+  // Where a framework would publish it, for mcpify's detection to find by probing.
+  if (url.pathname === "/openapi.json") return send(res, 200, ADS.toString());
   if (url.pathname === "/specs/petstore.yaml")
     return send(res, 200, PETSTORE, { "Content-Type": "application/yaml" });
   if (url.pathname === "/specs/broken.json") return send(res, 200, "{ not: [valid", {});
