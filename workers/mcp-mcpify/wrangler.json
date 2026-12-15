@@ -11,14 +11,6 @@
     { "binding": "ARCHIVES", "service": "mcp-archives" },
     { "binding": "WP", "service": "mcp-wp" },
     { "binding": "DRUPAL", "service": "mcp-drupal" },
-    { "binding": "OPENAPI", "service": "mcp-openapi" },
-    { "binding": "ABC_SEARCH", "service": "mcp-abc-search" },
-    { "binding": "ABC_OMBUDSMAN", "service": "mcp-abc-ombudsman" },
-    { "binding": "QON", "service": "mcp-qon" },
-    { "binding": "ETHICALJOBS", "service": "mcp-ethicaljobs" },
-    { "binding": "HAPPYHOUSESITTERS", "service": "mcp-happyhousesitters" },
-    { "binding": "RIGHTTOKNOW", "service": "mcp-righttoknow" },
-    { "binding": "DATA_GOV_AU", "service": "mcp-data-gov-au" },
-    { "binding": "UN_DOCS", "service": "mcp-un-docs" }
+    { "binding": "OPENAPI", "service": "mcp-openapi" }
   ]
 }

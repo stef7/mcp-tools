@@ -6,9 +6,8 @@
  *  POST /?site=https://example.org  the tools of the worker that reads that site
  *  POST /https://example.org        the same, with the site in the path
  *
- * The adapters are the workers bound here: mcp-wp for WordPress, mcp-drupal for Drupal,
- * mcp-openapi for an API with an OpenAPI document, and the workers built for one site each
- * (ABC, aph.gov.au, …), known by address. Their tools come through as they are (`wp_…`,
+ * The adapters are the workers bound here, each reading any site of its kind: mcp-wp for
+ * WordPress, mcp-drupal for Drupal, mcp-openapi for an API with an OpenAPI document. Their tools come through as they are (`wp_…`,
  * `openapi_…`), so logins, confirmations and caching stay where they already work. What this
  * worker adds is the switch: it detects the kind of site once (core/cms.ts, cached six hours)
  * and rewrites the connector's query string into the one that worker reads, narrowed to it. A
@@ -25,7 +24,6 @@ const ADAPTER = {
   wordpress: "mcp-wp (tools named wp_…)",
   drupal: "mcp-drupal (tools named drupal_…)",
   openapi: "mcp-openapi (tools named openapi_…), one per operation in the document",
-  known: "the workers built for this site",
   ghost:
     "none here yet: mcp-ghost reads Ghost, but needs the site's Content API key set up. " +
     "The fetch and archive tools read its pages meanwhile",
@@ -45,12 +43,9 @@ const detect = (site: string, env: Env) => {
 
 const report = (d: Detected) => ({
   ...d,
-  adapter:
-    d.kind === "known"
-      ? `${ADAPTER.known}: tools named ${d.workers?.map((w) => `${w}_…`).join(", ")}`
-      : d.kind
-        ? ADAPTER[d.kind]
-        : "none: nothing this worker knows was found. The fetch and archive tools read any page",
+  adapter: d.kind
+    ? ADAPTER[d.kind]
+    : "none: nothing this worker knows was found. The fetch and archive tools read any page",
   next: `Connect to this worker with ?site=${d.base} (or /${d.base}) to get the tools for it.`,
 });
 
@@ -63,9 +58,9 @@ const Mcpify = mcpWorker({
   tools: {
     detect_site: tool({
       description:
-        "What a site is and what gave it away: a site a worker here is built for (by address), " +
-        "an API with an OpenAPI document, or the CMS it runs (WordPress, Drupal, Ghost), read " +
-        "from its homepage and API roots. Says which tools read it.",
+        "What kind of site this is and what gave it away: an API with an OpenAPI document, or " +
+        "the CMS it runs (WordPress, Drupal, Ghost), read from its homepage and API roots. " +
+        "Says which tools read it.",
       input: {
         type: "object",
         properties: {

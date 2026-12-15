@@ -1,6 +1,6 @@
 /**
  * mcp-mcpify and core/cms.ts: detecting what a site is, and handing the connector to the worker
- * that reads it. The adapters are the real workers (mcp-wp, mcp-drupal, mcp-openapi, mcp-qon,
+ * that reads it. The adapters are the real workers (mcp-wp, mcp-drupal, mcp-openapi,
  * mcp-fetch), against the fake sites in scripts/, bound here as they are on Cloudflare.
  */
 import { createExecutionContext, env } from "cloudflare:test";
@@ -9,7 +9,6 @@ import Mcpify from "../workers/mcp-mcpify/src/index";
 import WpWorker from "../workers/mcp-wp/src/index";
 import DrupalWorker from "../workers/mcp-drupal/src/index";
 import OpenApiWorker from "../workers/mcp-openapi/src/index";
-import QonWorker from "../workers/mcp-qon/src/index";
 import FetchWorker from "../workers/mcp-fetch/src/index";
 import { cmsOf, detectSite, isSpec, knownHost, serviceDesc, switchedSearch } from "../core/cms";
 import { plainFetch } from "../core/net";
@@ -26,7 +25,6 @@ const mcpify = () => {
     WP: new WpWorker(ctx, env),
     DRUPAL: new DrupalWorker(ctx, env),
     OPENAPI: new OpenApiWorker(ctx, env),
-    QON: new QonWorker(ctx, env),
     FETCH: new FetchWorker(ctx, env),
   } as unknown as Env);
 };
@@ -59,17 +57,7 @@ describe("cmsOf, from a homepage", () => {
   });
 });
 
-describe("knownHost, isSpec and serviceDesc", () => {
-  it("knows a site a worker is built for by its host or a subdomain, and nothing else", () => {
-    expect(knownHost("https://www.abc.net.au/news/x")?.workers).toEqual([
-      "abc_search",
-      "abc_ombudsman",
-    ]);
-    expect(knownHost("aph.gov.au")?.workers).toEqual(["qon"]);
-    expect(knownHost("https://notabc.net.au/")).toBeNull();
-    expect(knownHost("example.org")).toBeNull();
-  });
-
+describe("isSpec and serviceDesc", () => {
   it("knows an OpenAPI or Swagger document, JSON or YAML, by its version key", () => {
     expect(isSpec('{"openapi":"3.1.0","info":{}}')).toBe(true);
     expect(isSpec('{\n  "swagger": "2.0"\n}')).toBe(true);
@@ -86,12 +74,6 @@ describe("knownHost, isSpec and serviceDesc", () => {
 });
 
 describe("detectSite, against a site", () => {
-  it("knows a site by its address without fetching anything", async () => {
-    const refuse = () => Promise.reject(new Error("no fetch expected"));
-    const d = await detectSite("https://www.aph.gov.au/qon", refuse);
-    expect(d).toMatchObject({ kind: "known", workers: ["qon"] });
-  });
-
   it("takes an address that is itself an OpenAPI document", async () => {
     const d = await detectSite(`${openapiBase}/specs/petstore.yaml`, plainFetch);
     expect(d).toMatchObject({ kind: "openapi", spec: `${openapiBase}/specs/petstore.yaml` });
@@ -128,13 +110,10 @@ describe("switchedSearch", () => {
     );
   });
 
-  it("hands an API to mcp-openapi with its document, and a known site to its workers", () => {
+  it("hands an API to mcp-openapi with its document", () => {
     expect(
       switchedSearch("?site=example.org", { kind: "openapi", spec: "https://example.org/o.json" }),
     ).toBe("?site=example.org&spec=https%3A%2F%2Fexample.org%2Fo.json&tools=mcpify%2Copenapi");
-    expect(switchedSearch("?site=aph.gov.au", { kind: "known", workers: ["qon"] })).toBe(
-      "?site=aph.gov.au&tools=mcpify%2Cqon",
-    );
   });
 
   it("falls back to fetch and archives, and keeps a connector's own narrowing", () => {
@@ -178,17 +157,11 @@ describe("the worker", () => {
     expect(got.some((n) => n.startsWith("wp_") || n.startsWith("fetch_"))).toBe(false);
   });
 
-  it("hands a known address to the worker built for it", async () => {
-    const got = await names("?site=https://www.aph.gov.au/");
-    expect(got.some((n) => n.startsWith("qon_"))).toBe(true);
-    expect(got.some((n) => n.startsWith("openapi_") || n.startsWith("fetch_"))).toBe(false);
-  });
-
   it("offers the fetch tools for a site nothing here reads", async () => {
     const got = await names(`?site=${openapiBase}/specs/broken.json`);
     expect(got).toContain("mcpify_detect_site");
     expect(got.some((n) => n.startsWith("fetch_"))).toBe(true);
-    expect(got.some((n) => n.startsWith("openapi_") || n.startsWith("qon_"))).toBe(false);
+    expect(got.some((n) => n.startsWith("openapi_"))).toBe(false);
   });
 
   it("offers detect_site and the generic tools of the any-site workers without a site", async () => {
@@ -196,7 +169,6 @@ describe("the worker", () => {
     expect(got).toContain("mcpify_detect_site");
     for (const p of ["wp_", "drupal_", "openapi_", "fetch_"])
       expect(got.some((n) => n.startsWith(p))).toBe(true);
-    expect(got.some((n) => n.startsWith("qon_"))).toBe(false);
   });
 
   it("calls the adapter's tool for the site it switched to", async () => {

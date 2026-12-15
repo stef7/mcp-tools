@@ -2,11 +2,13 @@
  * What a site is, from outside and without a login, so mcpify can hand it to the worker that
  * reads it. In order, cheapest first:
  *
- *  1. its address: a site one worker is built for (abc.net.au, aph.gov.au, …), no fetch at all;
- *  2. an OpenAPI or Swagger document, when the address is one;
- *  3. its CMS, from the homepage, then /wp-json/ (WordPress, Drupal, Ghost), or an OpenAPI
+ *  1. an OpenAPI or Swagger document, when the address is one;
+ *  2. its CMS, from the homepage, then /wp-json/ (WordPress, Drupal, Ghost), or an OpenAPI
  *     document the homepage links (`Link: <…>; rel="service-desc"`, RFC 8631);
- *  4. an OpenAPI document at one of the paths frameworks publish it at.
+ *  3. an OpenAPI document at one of the paths frameworks publish it at.
+ *
+ * Each kind is one a worker here reads for any site of that kind, given its address. Sites a
+ * worker is built for alone (abc.net.au, aph.gov.au, …) are not kinds: the toolkit has those.
  *
  * Detection only names the kind and says why. Reading the site is each adapter's job.
  */
@@ -14,8 +16,8 @@ import { fingerprint, siteBase, type Fetcher } from "./drupal";
 
 export const CMSES = ["wordpress", "drupal", "ghost"] as const;
 export type Cms = (typeof CMSES)[number];
-/** A CMS; an API described by OpenAPI; or a site a worker is built for, known by its address. */
-export type Kind = Cms | "openapi" | "known";
+/** A CMS, or an API described by OpenAPI. */
+export type Kind = Cms | "openapi";
 
 export type Detected = {
   /** The site's root URL, as the adapters take it. */
@@ -24,8 +26,6 @@ export type Detected = {
   kind: Kind | null;
   /** For "openapi": the document's URL. */
   spec?: string;
-  /** For "known": the tool prefixes of the workers built for it. */
-  workers?: readonly string[];
   /** What gave it away, for the caller to weigh. */
   signals: string[];
   /** The homepage's HTTP status, or null when it could not be fetched at all. */
@@ -70,33 +70,6 @@ export const cmsOf = (html: string, headers?: Headers) => {
   return { kind, signals };
 };
 
-/**
- * Sites a bound worker is built for, by host (the host or any subdomain of it). Each maps to
- * the tool prefixes of the workers that read it.
- */
-export const KNOWN_HOSTS = [
-  ["abc.net.au", ["abc_search", "abc_ombudsman"]],
-  ["aph.gov.au", ["qon"]],
-  ["ethicaljobs.com.au", ["ethicaljobs"]],
-  ["happyhousesitters.com.au", ["happyhousesitters"]],
-  ["righttoknow.org.au", ["righttoknow"]],
-  ["data.gov.au", ["data_gov_au"]],
-  ["un.org", ["un_docs"]],
-  ["right-docs.org", ["un_docs"]],
-] as const satisfies readonly (readonly [string, readonly string[]])[];
-
-/** The workers built for this address's host, or null. */
-export const knownHost = (raw: string) => {
-  let host: string;
-  try {
-    host = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-  const hit = KNOWN_HOSTS.find(([h]) => host === h || host.endsWith(`.${h}`));
-  return hit ? { host: hit[0], workers: hit[1] } : null;
-};
-
 /** Paths frameworks publish an OpenAPI document at, tried in order once nothing else fits. */
 export const SPEC_PATHS = [
   "/openapi.json",
@@ -131,21 +104,10 @@ const specAt = async (url: string, get: Fetcher) => {
 
 const BLOCKED = [403, 429, 503, 520, 521, 522, 523];
 
-/** Name what a site is: its address, then the document it points at, then its CMS, then its API. */
+/** Name what kind of site this is: the document it is, then its CMS, then its API. */
 export const detectSite = async (raw: string, get: Fetcher): Promise<Detected> => {
   const base = siteBase(raw);
   const notes: string[] = [];
-  const known = knownHost(raw);
-  if (known)
-    return {
-      base,
-      kind: "known",
-      workers: known.workers,
-      signals: [`Address: ${known.host}`],
-      status: null,
-      notes,
-    };
-
   // An address that is itself a document, e.g. https://api.example.org/v1/openapi.yaml.
   const full = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   if (new URL(full).pathname.length > 1 && (await specAt(full, get)))
@@ -220,14 +182,10 @@ export const GENERIC_TOOLS = ["mcpify", "wp", "drupal", "openapi", "fetch", "arc
  *   wordpress   ?site=x  ->  ?wp=x&tools=mcpify,wp
  *   drupal      ?site=x  ->  ?site=x&tools=mcpify,drupal
  *   openapi     ?site=x  ->  ?site=x&spec=<document>&tools=mcpify,openapi
- *   known       ?site=x  ->  ?site=x&tools=mcpify,<its workers>
  *   otherwise   ?site=x  ->  ?site=x&tools=mcpify,fetch,archives
  *   no site              ->  ?tools=mcpify,wp,drupal,openapi,fetch,archives
  */
-export const switchedSearch = (
-  search: string,
-  d: Pick<Detected, "kind" | "spec" | "workers"> | null,
-) => {
+export const switchedSearch = (search: string, d: Pick<Detected, "kind" | "spec"> | null) => {
   const p = new URLSearchParams(search);
   const site = p.get("site");
   const narrow = (tools: readonly string[]) => {
@@ -242,7 +200,6 @@ export const switchedSearch = (
   else if (d?.kind === "openapi" && d.spec) {
     p.set("spec", d.spec);
     narrow(["openapi"]);
-  } else if (d?.kind === "known" && d.workers) narrow(d.workers);
-  else narrow(["fetch", "archives"]);
+  } else narrow(["fetch", "archives"]);
   return `?${p}`;
 };
