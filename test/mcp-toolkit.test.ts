@@ -52,6 +52,7 @@ describe("a bound worker it cannot reach", () => {
       "apify",
       "archives",
       "data_gov_au",
+      "drupal",
       "ethicaljobs",
       "fetch",
       "ghost",

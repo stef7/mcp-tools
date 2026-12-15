@@ -26,7 +26,7 @@ workers/mcp-abc-search/      ABC's Algolia index, transcripts included
 workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications
-workers/mcp-drupal/          any Drupal site, by whichever route it leaves open. Own door for now
+workers/mcp-drupal/          any Drupal site, by whichever route it leaves open
 workers/mcp-mcpify/          any site: detects its CMS and serves that CMS worker's tools for it. Own door
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
@@ -507,7 +507,8 @@ Like `mcp-wp`, it has two modes:
 
 Discovery is cached for six hours per site. A 403, 429 or 520 from a site usually means a
 firewall refused this worker's requests, not that the route is missing; `discover_site` says
-which. It is not in the toolkit yet: bind it once its first deploy has created it.
+which. The toolkit offers its generic tools (each takes `site`); a `?site=` connector to
+`mcp-drupal` itself gets the tools generated for one site.
 
 ## Any site, by its CMS (mcpify)
 
