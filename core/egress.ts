@@ -74,10 +74,11 @@ export type Answered = Route | "fallback";
 
 /**
  * Answers that mean "not you", not "not here": 403 and 429 from bot checks and rate limits, 451
- * from geo-blocks, 503 from challenge pages (Cloudflare's "Just a moment…" among them). A 401 is
- * left out — a login wall is not something another IP gets past.
+ * from geo-blocks, 503 from challenge pages (Cloudflare's "Just a moment…" among them), and 520,
+ * which is what Cloudflare's own fetch gets from a firewall that drops its connections (some
+ * government sites do). A 401 is left out — a login wall is not something another IP gets past.
  */
-export const BLOCKED = new Set([403, 429, 451, 503]);
+export const BLOCKED = new Set([403, 429, 451, 503, 520]);
 
 /**
  * Why this answer is a block, or undefined when it is the site speaking. Headers and status only:
