@@ -5,6 +5,7 @@
  *   /       an open one: JSON:API, core REST (json only, so hal_json answers 406 as Drupal does),
  *           an Elasticsearch proxy named in drupalSettings, a sitemap index, and a Views page
  *   /bare/  a closed one: no JSON:API, REST off, only a Views listing page with exposed filters
+ *           Its menu links /documents and /about, and its sitemap /news, a paged View with no form.
  *   /walled/  a firewall's challenge page for every request, as a WAF gives Cloudflare's egress
  *
  * Usage: node scripts/mock-drupal.mjs [port]
@@ -60,7 +61,10 @@ ${bare ? "" : '<meta name="Generator" content="Drupal 11 (https://www.drupal.org
         searchApp: { elasticUrl: "/api/v1/elasticsearch/content", graphqlUrl: `${ORIGIN}/graphql` },
       }),
 })}</script>
-<title>Home | Example</title></head><body><main><h1>Welcome</h1><p>Front page text.</p></main></body></html>`;
+<title>Home | Example</title></head><body>
+<header><nav><ul class="menu"><li><a href="${bare ? "/bare" : ""}/documents">Documents</a></li><li><a href="${bare ? "/bare" : ""}/about">About us</a></li></ul></nav></header>
+<main><h1>Welcome</h1><p>Front page text.</p></main>
+<footer><a href="/contact">Contact</a> <a href="/sites/default/files/annual-report.pdf">Annual report</a></footer></body></html>`;
 
 const listing = (url, prefix) => {
   const cats = url.searchParams.getAll("field_category[]");
@@ -91,6 +95,19 @@ const listing = (url, prefix) => {
 ${rows}
 </tbody></table>
 ${hits.length > 2 ? `<nav class="pager"><ul><li><a href="?page=0">1</a></li><li><a href="?page=1">2</a></li></ul></nav>` : ""}
+</div></body></html>`;
+};
+
+/** A paged View with no filter form, as "latest news" pages often are. */
+const newsPage = (url) => {
+  const page = Number(url.searchParams.get("page") ?? 0);
+  const shown = ARTICLES.slice(page * 2, page * 2 + 2);
+  return `<!DOCTYPE html><html><head><title>News</title></head><body>
+<div class="view view-news view-id-news view-display-id-page_1 js-view-dom-id-n1">
+<div class="view-content">${shown
+    .map((a) => `<div class="views-row"><h3><a href="/news/${a.nid}">${a.title}</a></h3></div>`)
+    .join("\n")}</div>
+<nav class="pager"><ul><li><a href="?page=0">1</a></li><li><a href="?page=1">2</a></li></ul></nav>
 </div></body></html>`;
 };
 
@@ -140,7 +157,7 @@ createServer((req, res) => {
     return send(
       res,
       200,
-      `<?xml version="1.0"?><urlset>${ARTICLES.map(
+      `<?xml version="1.0"?><urlset><url><loc>${ORIGIN}/news</loc></url>${ARTICLES.map(
         (a) => `<url><loc>${ORIGIN}/news/${a.nid}</loc><lastmod>${a.changed}</lastmod></url>`,
       ).join("")}</urlset>`,
       "application/xml",
@@ -258,6 +275,14 @@ createServer((req, res) => {
     return send(res, 200, { errors: [{ message: "GraphQL introspection is not allowed" }] });
 
   // ── Views listing, on both sites ──
+  if (p === "/news") return send(res, 200, newsPage(url), "text/html");
+  if (p === "/about" || p === "/bare/about")
+    return send(
+      res,
+      200,
+      "<html><body><main><h1>About</h1><p>Who we are.</p></main></body></html>",
+      "text/html",
+    );
   if (p === "/documents") return send(res, 200, listing(url, ""), "text/html");
   if (p === "/bare/documents") return send(res, 200, listing(url, "/bare"), "text/html");
   if (p === "/__mock/ready") return send(res, 200, { ok: true });

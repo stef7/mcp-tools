@@ -343,17 +343,21 @@ export const siteTools = (s: Site): Tools => {
   }
 
   for (const form of s.listings) {
-    const name = `search_${slug(form.view ?? new URL(form.page).pathname)}`;
+    const browse = !form.filters.length;
+    const stem = `${browse ? "browse" : "search"}_${slug(form.view ?? new URL(form.page).pathname)}`;
+    const name = !tools[stem] ? stem : `${stem}_${slug(form.display ?? form.id)}`;
     if (tools[name]) continue;
     tools[name] = {
-      description:
-        `Search the listing at ${form.page} by its filters, and read the rows it shows.` +
-        " The site has no API for this, so it reads the page.",
+      description: browse
+        ? `Read the listing at ${form.page} page by page, in the order the site shows it. ` +
+          "It has no filters; the site has no API for this, so it reads the page."
+        : `Search the listing at ${form.page} by its filters, and read the rows it shows.` +
+          " The site has no API for this, so it reads the page.",
       input: listingSchema(form),
       annotations: { readOnlyHint: true },
       async run(args: Record<string, unknown>) {
         const { page, ...filters } = args;
-        return searchListing(s, form.page, filters, Number(page) || 1);
+        return searchListing(s, form.id, filters, Number(page) || 1);
       },
     } as Tools[string];
   }

@@ -553,6 +553,24 @@ const allForms = (html: string, pageUrl: string): ExposedForm[] =>
     },
   );
 
+/**
+ * Views on a page that page through results but have no filter form, as forms with no filters,
+ * so a "latest news" page with only a pager still becomes something to read page by page.
+ */
+export const pagedViews = (html: string, pageUrl: string): ExposedForm[] => {
+  if (!/class="[^"]*\bpager\b/i.test(html)) return [];
+  const seen = new Set<string>();
+  const out: ExposedForm[] = [];
+  for (const [, view = "", display = ""] of html.matchAll(
+    /class="[^"]*\bview-id-(\w+)\b[^"]*\bview-display-id-(\w+)/g,
+  )) {
+    if (!/^page/.test(display) || seen.has(`${view}:${display}`)) continue;
+    seen.add(`${view}:${display}`);
+    out.push({ id: `view-${view}-${display}`, view, display, action: pageUrl, filters: [] });
+  }
+  return out;
+};
+
 export type ViewRow = {
   title: string | null;
   link: string | null;
@@ -679,6 +697,112 @@ export const esHits = (body: unknown) => {
 
 // ─── Discovery ─────────────────────────────────────────────────────────────────────────────────
 
+// ─── Finding listing pages ─────────────────────────────────────────────────────────────────────
+
+/** Path words that usually mean a listing: checked first when there are more links than checks. */
+const LISTING_WORDS =
+  /(^|[/_-])(news|media|press|releases?|publications?|documents?|resources|reports?|library|search|events|decisions|judgments|judgements|cases|statements|speeches|consultations|announcements|archives?|blog|articles|stories|updates|videos|policies|legislation|directory|grants|jobs|careers|tenders|notices|submissions|letters)([/_-]|$)/i;
+
+/** Paths that are never listings: single items, accounts, files. */
+const NOT_LISTING =
+  /^\/(node|taxonomy\/term|user|admin|media|filter|contact|core|sites|modules|themes)(\/|$)|\.(pdf|docx?|xlsx?|pptx?|zip|jpe?g|png|gif|svg|mp[34]|csv|xml|txt)$/i;
+
+export type ListingCandidate = {
+  url: string;
+  label: string | null;
+  /** menu, homepage (or page), sitemap, settings, route */
+  from: string[];
+  /** Higher is likelier; 0 or below means no sign beyond being linked. */
+  score: number;
+};
+
+/** Menu links carry Drupal's own path: an entity (`node/63`) is one page, anything else a route. */
+const ENTITY_PATH = /^(node|taxonomy\/term|user|media|group|commerce_product)\/\d+/;
+
+/**
+ * Pages likely to hold a View, from what a site already gives away: links in its menus, header and
+ * footer (and the rest of the homepage), short paths in its sitemap, and the paths of views that
+ * drupalSettings says load by AJAX. Menu links name Drupal's internal path in
+ * `data-drupal-link-system-path`: `node/63` is a single page, skipped; a path that is not an
+ * entity (`press-releases`) is a route, usually a View's page, and ranks high.
+ * Drupal does not publish a list of its views to anonymous readers, so this is a guess to check.
+ */
+export const listingCandidates = (
+  html: string,
+  base: string,
+  sitemapUrls: string[] = [],
+  settings: Record<string, unknown> | null = null,
+): ListingCandidate[] => {
+  const { origin, pathname } = new URL(base);
+  const basePath = pathname.replace(/\/+$/, "");
+  const found = new Map<string, ListingCandidate>();
+  const note = (href: string, label: string | null, from: string) => {
+    const abs = absolute(href, base);
+    if (!abs) return;
+    const url = new URL(abs);
+    const below = url.pathname.slice(basePath.length) || "/";
+    if (url.origin !== origin || NOT_LISTING.test(below) || below === "/") return;
+    if (below.split("/").filter(Boolean).length > 3) return;
+    const key = `${origin}${url.pathname.replace(/\/+$/, "")}`;
+    // A site served under a path (example.org/library) owns only the pages below it.
+    if (key === base || !key.startsWith(`${base}/`)) return;
+    const had = found.get(key);
+    if (had) {
+      if (!had.from.includes(from)) had.from.push(from);
+      had.label ??= label;
+    } else found.set(key, { url: key, label, from: [from], score: 0 });
+  };
+  const links = (chunk: string, from: string) => {
+    for (const [, attrs = "", body = ""] of chunk.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+      const tag = `<a${attrs}>`;
+      const href = attr(tag, "href");
+      if (!href || href.startsWith("#") || /^(mailto|tel|javascript):/i.test(href)) continue;
+      const system = attr(tag, "data-drupal-link-system-path");
+      if (system && ENTITY_PATH.test(system)) continue;
+      note(href, text(body) || null, from);
+      if (system && system !== "<front>") note(href, null, "route");
+    }
+  };
+  for (const [, , chunk = ""] of html.matchAll(/<(nav|header|footer)\b[^>]*>([\s\S]*?)<\/\1>/gi))
+    links(chunk, "menu");
+  links(html, "homepage");
+  for (const loc of sitemapUrls) note(loc, null, "sitemap");
+  const ajax = (settings?.["views"] as { ajaxViews?: Record<string, { view_path?: string }> })
+    ?.ajaxViews;
+  for (const v of Object.values(ajax ?? {}))
+    if (v.view_path)
+      note(v.view_path.startsWith("/") ? v.view_path : `/${v.view_path}`, null, "settings");
+
+  const score = (c: ListingCandidate) => {
+    const path = new URL(c.url).pathname.slice(basePath.length);
+    return (
+      (LISTING_WORDS.test(path) ? 4 : 0) +
+      (c.from.includes("route") ? 5 : 0) +
+      (c.from.includes("settings") ? 4 : 0) +
+      (c.from.includes("menu") ? 1 : 0) +
+      (c.from.includes("sitemap") ? 1 : 0) -
+      (/^\/[a-z]{2}(-[a-z]{2,4})?(\/|$)/i.test(path) ? 2 : 0) -
+      (path.split("/").filter(Boolean).length - 1)
+    );
+  };
+  // Sitemap-only paths that do not sound like listings are almost always single pages.
+  return [...found.values()]
+    .filter(
+      (c) => c.from.some((f) => f !== "sitemap") || LISTING_WORDS.test(new URL(c.url).pathname),
+    )
+    .map((c) => ({ ...c, score: score(c) }))
+    .sort((a, b) => b.score - a.score);
+};
+
+/** How many candidate pages discovery reads by default: each may be a paid request when walled. */
+export const LISTING_CHECKS = 16;
+
+export type Listing = ExposedForm & {
+  page: string;
+  /** Where it was found: named by the caller, or from menu, homepage, sitemap or settings. */
+  found: string[];
+};
+
 export type DrupalSite = {
   base: string;
   fingerprint: Fingerprint;
@@ -692,8 +816,8 @@ export type DrupalSite = {
   /** Open Elasticsearch `_search` URLs among those endpoints, checked with a 1-hit query. */
   search: string[];
   sitemaps: string[];
-  /** Exposed-filter forms on the homepage and on any listing pages named. */
-  listings: (ExposedForm & { page: string })[];
+  /** Listing pages: their exposed filter forms, or paged views with no filters. */
+  listings: Listing[];
   /** What failed and how, so a blocked route is not mistaken for a missing one. */
   notes: string[];
 };
@@ -706,7 +830,12 @@ const blockedStatus = (status: number) => [403, 429, 503, 520, 521, 522, 523].in
  */
 export const discoverDrupal = async (
   raw: string,
-  opts: { listingPages?: string[]; get?: Fetcher } = {},
+  opts: {
+    listingPages?: string[];
+    get?: Fetcher;
+    /** How many likely listing pages to read, from menus, sitemap and settings; 0 for none. */
+    findListings?: number;
+  } = {},
 ): Promise<DrupalSite> => {
   const base = siteBase(raw);
   const get = opts.get ?? plainFetch;
@@ -782,10 +911,33 @@ export const discoverDrupal = async (
       sitemaps = [`${base}/sitemap.xml`];
   }
 
-  const listings: DrupalSite["listings"] = exposedForms(html, `${base}/`).map((f) => ({
-    ...f,
-    page: `${base}/`,
-  }));
+  const listings: Listing[] = [];
+  const keep = (forms: ExposedForm[], page: string, found: string[]) => {
+    for (const f of forms) {
+      const same = listings.find(
+        (l) => l.view === f.view && l.display === f.display && l.action === f.action,
+      );
+      if (same) {
+        for (const x of found) if (!same.found.includes(x)) same.found.push(x);
+      } else if (!listings.some((l) => l.id === f.id))
+        listings.push({ ...f, page, found: [...found] });
+    }
+  };
+  /** Forms first; a paged view counts only when no form covers the same view and display. */
+  const read = (pageHtml: string, page: string, found: string[]) => {
+    const forms = exposedForms(pageHtml, page);
+    keep(forms, page, found);
+    keep(
+      pagedViews(pageHtml, page).filter(
+        (v) => !forms.some((f) => f.view === v.view && f.display === v.display),
+      ),
+      page,
+      found,
+    );
+    return forms.length;
+  };
+  read(html, `${base}/`, ["homepage"]);
+
   for (const p of opts.listingPages ?? []) {
     const page = absolute(p.startsWith("/") || /^https?:/.test(p) ? p : `/${p}`, base);
     if (!page) continue;
@@ -794,9 +946,60 @@ export const discoverDrupal = async (
       notes.push(`Listing page ${page} answered ${r?.status ?? "nothing"}.`);
       continue;
     }
-    const forms = exposedForms(await r.text(), page);
-    if (!forms.length) notes.push(`Listing page ${page} has no exposed filter form.`);
-    for (const f of forms) if (!listings.some((l) => l.id === f.id)) listings.push({ ...f, page });
+    const before = listings.length;
+    read(await r.text(), page, ["named"]);
+    if (listings.length === before) notes.push(`Listing page ${page} has no exposed filter form.`);
+  }
+
+  const checks = opts.findListings ?? 0;
+  if (checks > 0 && html) {
+    let sitemapUrls: string[] = [];
+    if (sitemaps[0]) {
+      const first = await get(sitemaps[0])
+        .then((r) => (r.ok ? r.text() : ""))
+        .catch(() => "");
+      const parsed = parseSitemap(first);
+      sitemapUrls = parsed.urls.map((u) => u.loc);
+      if (!sitemapUrls.length && parsed.sitemaps[0]) {
+        const child = await get(parsed.sitemaps[0].loc)
+          .then((r) => (r.ok ? r.text() : ""))
+          .catch(() => "");
+        sitemapUrls = parseSitemap(child).urls.map((u) => u.loc);
+      }
+    }
+    // Two rounds. The first reads the likeliest pages the homepage links to, plus a hub page or
+    // two when the homepage is a splash with nothing listing-like (a language picker, say). The
+    // second reads route links found on those pages' own menus, with what is left of the budget.
+    const checked = new Set(listings.map((l) => l.page.replace(/\/+$/, "")));
+    const readAll = async (cs: ListingCandidate[]) => {
+      for (const c of cs) checked.add(c.url);
+      const pages = await Promise.all(
+        cs.map(async (c) => {
+          const r = await get(c.url).catch(() => null);
+          return { c, html: r?.ok ? await r.text() : null };
+        }),
+      );
+      for (const { c, html: pageHtml } of pages) if (pageHtml) read(pageHtml, c.url, c.from);
+      return pages;
+    };
+    const first = listingCandidates(html, base, sitemapUrls, settings).filter(
+      (c) => !checked.has(c.url),
+    );
+    const likely = first.filter((c) => c.score > 0).slice(0, checks);
+    const hubs = likely.length < 2 ? first.filter((c) => c.score <= 0).slice(0, 2) : [];
+    const round1 = await readAll([...likely, ...hubs].slice(0, checks));
+    const left = checks - round1.length;
+    if (left > 0) {
+      const more = new Map<string, ListingCandidate>();
+      for (const { c: from, html: pageHtml } of round1)
+        for (const c of pageHtml ? listingCandidates(pageHtml, base) : [])
+          if (c.score > 0 && c.from.includes("menu") && !checked.has(c.url) && !more.has(c.url))
+            more.set(c.url, {
+              ...c,
+              from: [...c.from.filter((f) => f !== "homepage"), `linked from ${from.url}`],
+            });
+      await readAll([...more.values()].sort((a, b) => b.score - a.score).slice(0, left));
+    }
   }
 
   if (!fp.drupal && html) notes.push("The homepage shows no Drupal signals.");

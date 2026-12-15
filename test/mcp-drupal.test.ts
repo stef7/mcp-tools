@@ -15,7 +15,9 @@ import {
   fingerprint,
   flattenRest,
   jsonApiUrl,
+  listingCandidates,
   listingUrl,
+  pagedViews,
   parseSitemap,
   settingsEndpoints,
   siteBase,
@@ -285,6 +287,8 @@ describe("site mode", () => {
       "drupal_search_article",
       "drupal_search_page",
       "drupal_list_terms",
+      "drupal_search_documents",
+      "drupal_browse_news",
       "drupal_search_index",
       "drupal_sitemap",
     ]);
@@ -360,5 +364,53 @@ describe("fetching through mcp-fetch", () => {
     expect(found.jsonapi).toBeTruthy();
     expect(calls.length).toBeGreaterThan(1);
     expect(calls.every((c) => c.via?.join() === "plain,unblocker-proxy")).toBe(true);
+  });
+});
+
+describe("finding listing pages nobody named", () => {
+  it("ranks menu and sitemap links, keeps to the site's own path, and skips files and items", () => {
+    const html = `<header><nav><a href="/lib/about">About</a><a href="/lib/publications">Publications</a></nav></header>
+<main><a href="/lib/node/4">An item</a><a href="/lib/files/a.pdf">PDF</a><a href="/elsewhere/news">Not ours</a>
+<a href="https://other.example/news">Other site</a></main>`;
+    const settings = {
+      views: { ajaxViews: { x: { view_name: "events", view_path: "/lib/events" } } },
+    };
+    const sitemap = ["https://example.org/lib/news", "https://example.org/lib/some-page"];
+    const found = listingCandidates(html, "https://example.org/lib", sitemap, settings);
+    expect(found.map((c) => c.url.replace("https://example.org", ""))).toEqual([
+      "/lib/events",
+      "/lib/publications",
+      "/lib/news",
+      "/lib/about",
+    ]);
+    expect(found.find((c) => c.url.endsWith("/publications"))!.from).toEqual(["menu", "homepage"]);
+  });
+
+  it("reads a paged View with no form as something to browse", () => {
+    const html = `<div class="view view-id-news view-display-id-page_1"><div class="views-row">A</div>
+<nav class="pager"><a href="?page=1">2</a></nav></div>`;
+    expect(pagedViews(html, "https://example.org/news")).toEqual([
+      {
+        id: "view-news-page_1",
+        view: "news",
+        display: "page_1",
+        action: "https://example.org/news",
+        filters: [],
+      },
+    ]);
+    expect(pagedViews(html.replace("pager", "x"), "https://example.org/news")).toEqual([]);
+  });
+
+  it("finds the bare site's listing from its menu alone", async () => {
+    const list = await tools(site(bare));
+    expect(list.map((t) => t.name)).toContain("drupal_search_documents");
+    const out = await call(site(bare), "drupal_discover_site");
+    expect(out.listings[0].found_in).toEqual(["menu", "homepage"]);
+  });
+
+  it("pages through a listing found in the sitemap", async () => {
+    const out = await call(site(base), "drupal_browse_news", { page: 2 });
+    expect(out.rows.length).toBeGreaterThan(0);
+    expect(out.url).toContain("page=1");
   });
 });

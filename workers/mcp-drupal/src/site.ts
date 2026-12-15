@@ -8,6 +8,7 @@ import {
   exposedForms,
   jsonApiGet,
   jsonApiUrl,
+  LISTING_CHECKS,
   listingUrl,
   mainText,
   pagerLast,
@@ -53,7 +54,7 @@ export const discover = async (
   get: Fetcher,
 ): Promise<Site> => ({
   ...(await memo<Found>(`site:${siteBase(raw)}|${listingPages.join(",")}`, async () => {
-    const site = await discoverDrupal(raw, { listingPages, get });
+    const site = await discoverDrupal(raw, { listingPages, get, findListings: LISTING_CHECKS });
     const bundleFields: Record<string, string[]> = {};
     if (site.jsonapi) {
       const nodes = Object.entries(site.jsonapi.resources)
@@ -104,12 +105,15 @@ export const summary = (s: Site) => ({
     page: l.page,
     view: l.view,
     display: l.display,
-    filters: l.filters.map((f) => ({
-      name: f.name,
-      kind: f.kind,
-      label: f.label,
-      options: f.options.length || undefined,
-    })),
+    found_in: l.found,
+    filters: l.filters.length
+      ? l.filters.map((f) => ({
+          name: f.name,
+          kind: f.kind,
+          label: f.label,
+          options: f.options.length || undefined,
+        }))
+      : "none: read it page by page",
   })),
   fields: s.bundleFields,
   notes: s.notes,
@@ -119,7 +123,8 @@ export const summary = (s: Site) => ({
       ? "Use search_index."
       : s.listings.length
         ? "Use search_listing with one of the listing pages above."
-        : "Use get on page URLs; pass listing pages (e.g. /news) to discover_site to find their filters.",
+        : "No listing pages found in the menus, sitemap or settings. Use get on page URLs, or " +
+          "pass listing pages (e.g. /news) to discover_site to read their filters.",
 });
 
 // ─── JSON:API ──────────────────────────────────────────────────────────────────────────────────
@@ -312,7 +317,7 @@ export const searchListing = async (
     if (!res.ok) throw new Error(`${url} answered ${res.status}.`);
     const found = exposedForms(await res.text(), url)[0];
     if (!found) throw new Error(`${url} has no exposed filter form.`);
-    form = { ...found, page: url };
+    form = { ...found, page: url, found: ["asked"] };
   }
   if (!form) throw new Error(`No listing "${listing}".`);
   const params: Record<string, (string | number)[]> = {};
