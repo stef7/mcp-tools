@@ -21,6 +21,7 @@
     { "binding": "RIGHTTOKNOW", "service": "mcp-righttoknow" },
     { "binding": "QON", "service": "mcp-qon" },
     { "binding": "ETHICALJOBS", "service": "mcp-ethicaljobs" },
-    { "binding": "OPENAPI", "service": "mcp-openapi" }
+    { "binding": "OPENAPI", "service": "mcp-openapi" },
+    { "binding": "DRUPAL", "service": "mcp-drupal" }
   ]
 }
