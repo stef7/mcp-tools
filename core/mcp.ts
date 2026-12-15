@@ -455,3 +455,42 @@ export const mcpWorker = (cfg: Config) => {
     }
   };
 };
+
+// ─── A site named in the connector's path ──────────────────────────────────────────────────────
+
+/**
+ * The site named in the path — `/https://example.org` — as a query value, or null when the
+ * path names none. Only a path that starts with a scheme counts, so `/` and stray requests such
+ * as `/favicon.ico` stay in generic mode. Some clients and proxies merge `//` into `/`, and some
+ * percent-encode the colon, so `/https:/host` and `/https%3A%2F%2Fhost` count too. Commas
+ * separate several sites, as they do in `?wp=`.
+ */
+export const sitesInPath = (url: URL): string | null => {
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return null; // a malformed escape is not a site
+  }
+  if (!/^\/https?:/i.test(path)) return null;
+  return path
+    .slice(1)
+    .split(",")
+    .map((s) => s.replace(/^(https?):\/*/i, (_, scheme: string) => `${scheme.toLowerCase()}://`))
+    .join(",");
+};
+
+/**
+ * The same request with the site in its path moved to `?<param>=`, for a worker whose connector
+ * may name its site either way; null when the path names none. `?site=` is dropped too, since
+ * mcp-wp reads it as an alias of `?wp=`.
+ */
+export const siteFromPath = (request: Request, param: string): Request | null => {
+  const url = new URL(request.url);
+  const sites = sitesInPath(url);
+  if (!sites) return null;
+  url.pathname = "/";
+  url.searchParams.delete("site");
+  url.searchParams.set(param, sites);
+  return new Request(url, request);
+};

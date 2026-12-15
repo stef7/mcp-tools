@@ -12,6 +12,8 @@ core/proxy.ts                fetch through an HTTP proxy over a raw socket (CONN
 core/apify-ca.ts             the key Apify's Unblocker re-signs HTTPS with, for core/proxy.ts
 core/vendor/subtls.mjs       TLS 1.3 in JavaScript (jawj/subtls), built by scripts/vendor-subtls.mjs
 core/drupal.ts               any Drupal site read from outside: detect, JSON:API, REST, sitemap, Views pages
+core/cms.ts                  which CMS a site runs (WordPress, Drupal, Ghost), and the query string for its worker
+core/net.ts                  fetching other people's sites through mcp-fetch's egress, for workers that read them
 core/openapi.ts              OpenAPI 3.x / Swagger 2.0 read, searched and checked: mcp-openapi, mcp-printify
 core/vendor/js-yaml.mjs      YAML for specs written in it (nodeca/js-yaml 4.1.0, unmodified)
 test/                        vitest, run against mocks rather than anyone's live service
@@ -25,6 +27,7 @@ workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications
 workers/mcp-drupal/          any Drupal site, by whichever route it leaves open. Own door for now
+workers/mcp-mcpify/          any site: detects its CMS and serves that CMS worker's tools for it. Own door
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
@@ -505,6 +508,25 @@ Like `mcp-wp`, it has two modes:
 Discovery is cached for six hours per site. A 403, 429 or 520 from a site usually means a
 firewall refused this worker's requests, not that the route is missing; `discover_site` says
 which. It is not in the toolkit yet: bind it once its first deploy has created it.
+
+## Any site, by its CMS (mcpify)
+
+`mcp-mcpify` finds out which CMS a site runs and hands the connector to the worker that reads
+it. `core/cms.ts` reads the homepage (core/drupal.ts's fingerprint for Drupal; the REST API
+link, asset paths and generator tag for WordPress; the generator tag and Portal for Ghost) and,
+when that says nothing, asks `/wp-json/`. The answer is cached six hours per site.
+
+| URL                               | Tools                                                        |
+| --------------------------------- | ------------------------------------------------------------ |
+| `mcp-mcpify…/`                    | `detect_site`, plus mcp-wp's and mcp-drupal's generic ones   |
+| `mcp-mcpify…/?site=example.org`   | that site's tools from its CMS's worker (`wp_…`, `drupal_…`) |
+| `mcp-mcpify…/https://example.org` | the same, with the site in the path                          |
+
+The adapters are bound as services, so their tools, logins and confirmations work as they do on
+their own doors: mcpify only rewrites the query string (`?site=` becomes `?wp=` for WordPress)
+and narrows `tools` to that worker. Ghost is detected but has no adapter here yet, since
+mcp-ghost needs a Content API key per site; such a site, or one with no CMS found, gets
+`detect_site` alone. mcp-wp and mcp-drupal also accept the site in the path.
 
 ## Running an election on Helios
 

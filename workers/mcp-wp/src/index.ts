@@ -20,7 +20,9 @@
  */
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
-import { mcpWorker } from "../../../core/mcp";
+import { mcpWorker, siteFromPath, sitesInPath } from "../../../core/mcp";
+
+export { sitesInPath };
 import { check, forget, list, loginPage, newKey, save } from "./logins";
 import { genericTools, siteTools } from "./tools";
 import { credsFor, discoverSite, loginReport, siteUrl, sitesOf, slug, usable } from "./wp";
@@ -82,28 +84,6 @@ const Worker = mcpWorker({
     };
   },
 });
-
-/**
- * The site named in the path — `/https://happilymade.com.au` — as a `?wp=` value, or null when
- * the path names none. Only a path that starts with a scheme counts, so `/` and stray requests
- * such as `/favicon.ico` stay in generic mode. Some clients and proxies merge `//` into `/`, and
- * some percent-encode the colon, so `/https:/host` and `/https%3A%2F%2Fhost` count too. Commas
- * separate several sites, as they do in `?wp=`.
- */
-export const sitesInPath = (url: URL): string | null => {
-  let path: string;
-  try {
-    path = decodeURIComponent(url.pathname);
-  } catch {
-    return null; // a malformed escape is not a site
-  }
-  if (!/^\/https?:/i.test(path)) return null;
-  return path
-    .slice(1)
-    .split(",")
-    .map((s) => s.replace(/^(https?):\/*/i, (_, scheme: string) => `${scheme.toLowerCase()}://`))
-    .join(",");
-};
 
 type WithAccess = { access?: { getIdentity(): Promise<{ email?: string } | null> } };
 
@@ -178,11 +158,6 @@ export default class extends Worker {
   override fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/login") return loginRoute(request, this.env, this.ctx);
-    const sites = sitesInPath(url);
-    if (!sites) return super.fetch(request);
-    url.pathname = "/";
-    url.searchParams.delete("site");
-    url.searchParams.set("wp", sites);
-    return super.fetch(new Request(url, request));
+    return super.fetch(siteFromPath(request, "wp") ?? request);
   }
 }

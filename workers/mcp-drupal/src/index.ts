@@ -3,6 +3,7 @@
  *
  *  POST /                                       generic: every tool takes `site` and discovers
  *  POST /?site=https://example.org              tools generated from what that site exposes
+ *  POST /https://example.org                    the same, with the site in the path
  *  POST /?site=example.org&listings=/news,/docs  ...plus a search tool per listing page's filters
  *
  * Drupal sites differ more than WordPress ones: one has an open JSON:API, the next only an
@@ -11,9 +12,8 @@
  */
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
-import { mcpWorker, type Ctx, type Tools } from "../../../core/mcp";
-import { plainFetch, type Fetcher } from "../../../core/drupal";
-import { BROWSER_UA } from "../../../core/web";
+import { mcpWorker, siteFromPath, type Ctx, type Tools } from "../../../core/mcp";
+import { egressFetcher } from "../../../core/net";
 import { discover } from "./site";
 import { genericTools, siteTools } from "./tools";
 
@@ -24,45 +24,10 @@ const listingsOf = (c: Ctx) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-// ─── Fetching, through mcp-fetch's egress ─────────────────────────────────────────────────────
+/** Every request goes through mcp-fetch's egress: plain first, the Unblocker when refused. */
+const netFor = (env: Env) => egressFetcher(env.FETCH);
 
-/** What this worker uses of mcp-fetch over RPC: its egress routes. */
-type FetchRpc = {
-  egress(
-    url: string,
-    opts: {
-      method?: string;
-      headers?: Record<string, string>;
-      via?: string[];
-      idempotent?: boolean;
-    },
-  ): Promise<Response>;
-};
-
-/**
- * The routes every request takes, through core/egress.ts in mcp-fetch: Cloudflare's own fetch,
- * which is free, then Apify's Unblocker ($0.0015 a request) only when a firewall refuses it.
- * Shelvick is left out: it drops the request's headers (JSON:API needs its Accept), fetches only
- * pages, and takes 5 to 40 seconds a run, too slow for discovery's many small requests.
- */
-export const DRUPAL_VIA = ["plain", "unblocker-proxy"];
-
-/** Every request goes through egress; without the FETCH binding (local dev), a plain fetch. */
-const netFor =
-  (env: Env): Fetcher =>
-  (url, init) => {
-    if (!env.FETCH) return plainFetch(url, init);
-    const headers: Record<string, string> = { "User-Agent": BROWSER_UA };
-    new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
-    return (env.FETCH as unknown as FetchRpc).egress(url, {
-      method: init?.method ?? "GET",
-      headers,
-      via: DRUPAL_VIA,
-      idempotent: true,
-    });
-  };
-
-export default mcpWorker({
+const Drupal = mcpWorker({
   ...cfg,
   // FETCH is bound to call mcp-fetch, not to put its tools on this connector.
   services: [],
@@ -86,3 +51,10 @@ export default mcpWorker({
     return siteTools(await discover(site, listingsOf(c), get));
   },
 });
+
+/** A site named in the path (`/https://example.org`) counts as `?site=`, as it does on mcp-wp. */
+export default class extends Drupal {
+  override fetch(request: Request): Promise<Response> {
+    return super.fetch(siteFromPath(request, "site") ?? request);
+  }
+}
