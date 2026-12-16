@@ -24,7 +24,6 @@ import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, textOf, tool, type Result } from "../../../core/mcp";
 import { BLOCKED } from "../../../core/egress";
-import { BROWSER_UA } from "../../../core/web";
 import {
   ORIGIN,
   anchorOf,
@@ -50,12 +49,20 @@ type FetchRpc = {
 const rpc = (env: Env) => env.FETCH as unknown as FetchRpc;
 
 /**
+ * Right to Know is run by a small charity, so this worker tells it openly who is reading: its own
+ * name and a link to its code, not a browser's User-Agent. Pages loaded through mcp-fetch's
+ * fetch_url still go out with mcp-fetch's own headers.
+ */
+// identity: own UA — the owner chose to identify this worker openly to Right to Know.
+export const UA = `mcp-righttoknow/${version} (+https://github.com/stef7/mcp-tools)`;
+
+/**
  * JSON the site serves without a challenge. A plain fetch, since it is free; mcp-fetch's egress
  * only if Cloudflare starts challenging a Worker's IP for it after all.
  */
 async function getJson<T = any>(env: Env, path: string): Promise<T> {
   const url = new URL(path, ORIGIN).href;
-  const headers = { "User-Agent": BROWSER_UA, Accept: "application/json" };
+  const headers = { "User-Agent": UA, Accept: "application/json" };
   let res = await fetch(url, { headers });
   if (BLOCKED.has(res.status) || res.headers.get("cf-mitigated") === "challenge")
     res = await rpc(env).egress(url, { headers });
