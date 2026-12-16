@@ -32,8 +32,10 @@ their account or to this repository, their name, an email address, and their own
   of our own, even a bare `tool/1.0`, is unique on GitHub, so a search for it leads straight to
   this repository and its owner. Never add the `(+https://…)` contact link that crawler etiquette
   suggests either. If an API's terms require a User-Agent of its own, ask the owner first.
-  The owner kept their own for mcp-nc and dav-todoist. Each is marked by a comment holding
-  `identity: own UA` on the line before, and only the owner decides to add another.
+  The owner kept their own for mcp-nc and dav-todoist, and chose one for mcp-righttoknow that
+  names the worker and links to its code, so Right to Know can see openly who is reading. Each
+  is marked by a comment holding `identity: own UA` on the line before, and only the owner
+  decides to add another.
 - The same goes for test fixtures and examples: use `example.org`, `you@example.com`.
 
 `npm run lint` (scripts/check-identity.mjs) enforces this. It runs on every commit through

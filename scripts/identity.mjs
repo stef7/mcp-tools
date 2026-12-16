@@ -14,7 +14,8 @@
  *   user-agent       a User-Agent of the code's own. Every request sends BROWSER_UA from
  *                    core/web.ts: a name of our own, even a bare `tool/1.0`, is unique on GitHub
  *                    and so leads back to this repository and its owner as surely as a link would.
- *                    Only the owner keeps one, marked `identity: own UA` on the line before
+ *                    Only the owner keeps one, marked `identity: own UA` on the line before.
+ *                    A kept one may link to its own code, so owner-login lets that line through
  */
 
 /** Files the user-agent rule reads: code that runs or ships, not tests or docs. */
@@ -94,7 +95,9 @@ export const check = ({
         add(n, "private-detail", `matches private entry #${k + 1}; use a placeholder.`);
     });
 
-    if (!prose && ownerWord?.test(text))
+    // A User-Agent the owner chose to keep may link to its own code, and so name their account.
+    const kept = UA_KEPT.test(text) || UA_KEPT.test(lines[i - 1]?.text ?? "");
+    if (!prose && ownerWord?.test(text) && !(uaScope && kept && UA_LINE.test(text)))
       add(n, "owner-login", "names the repository owner's account; leave it out.");
 
     for (const [addr] of text.matchAll(EMAIL)) {
@@ -109,7 +112,6 @@ export const check = ({
     if (uaScope && path !== UA_HOME && UA_LINE.test(text)) {
       // A User-Agent written over several lines: read the next one too.
       const span = [text, lines[i + 1]?.text ?? ""].join("\n");
-      const kept = UA_KEPT.test(text) || UA_KEPT.test(lines[i - 1]?.text ?? "");
       if (!kept && UA_OWN.test(span))
         add(
           n,

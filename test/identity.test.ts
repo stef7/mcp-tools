@@ -55,6 +55,18 @@ describe("user agents", () => {
     ]);
   });
 
+  it("let one the owner kept link to its own code, but nowhere else", () => {
+    const link = "const UA = `tool/1.0 (+https://github.com/someowner/repo)`;";
+    expect(rules("workers/w/src/a.ts", `// identity: own UA — open\n${link}`)).toEqual([]);
+    expect(rules("workers/w/src/a.ts", `// some other note\n${link}`)).toEqual([
+      "2:owner-login",
+      "2:user-agent",
+    ]);
+    expect(rules("workers/w/src/a.ts", "// identity: own UA\n// by someowner")).toEqual([
+      "2:owner-login",
+    ]);
+  });
+
   it("are only checked in code that runs", () => {
     expect(rules("test/x.test.ts", 'const UA = "x (+https://example.org)";')).toEqual([]);
   });
