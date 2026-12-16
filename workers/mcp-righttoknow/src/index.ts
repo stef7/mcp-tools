@@ -311,7 +311,7 @@ export default mcpWorker({
         "that cached copy, with attachments; pass `ids` for whole messages. Messages the cache " +
         "lacks come as the site's ~150-character snippet, marked `more`. Paragraphs repeating " +
         "an earlier message are replaced by a marker naming it (see keep_repeats). Accepts a slug " +
-        "('internal_anu_correspondence_conc'), a numeric request id, or a request URL.",
+        "('correspondence_about_procuremen'), a numeric request id, or a request URL.",
       input: {
         type: "object",
         required: ["request"],
@@ -474,7 +474,7 @@ export default mcpWorker({
     user: tool({
       description:
         "A requester's public Right to Know profile and their latest ~25 events (requests " +
-        "made, responses received). Accepts a user slug ('s_p') or a /user/ URL.",
+        "made, responses received). Accepts a user slug ('test_user') or a /user/ URL.",
       input: {
         type: "object",
         required: ["user"],

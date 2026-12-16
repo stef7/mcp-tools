@@ -48,10 +48,10 @@ const deliver = async (from: string, raw: string) => {
 };
 
 const INLINE = [
-  "From: Me <me@proton.me>",
+  "From: Me <me@example.org>",
   "To: jobs@example.org",
   "Subject: Fwd: Lead Front End role",
-  "Message-ID: <fwd-1@proton.me>",
+  "Message-ID: <fwd-1@example.org>",
   "Content-Type: text/plain; charset=utf-8",
   "",
   "Thought this one was worth filing.",
@@ -60,15 +60,15 @@ const INLINE = [
   "From: Jane Recruiter <jane@agency.example>",
   "Date: On Friday, 20 November 2026 at 3:14 PM",
   "Subject: Lead Front End role",
-  "To: me@proton.me",
+  "To: me@example.org",
   "",
-  "Hi Stefano, are you open to a chat about a Lead Front End contract?",
+  "Hi Alex, are you open to a chat about a Lead Front End contract?",
 ].join("\r\n");
 
 const ATTACHED = [
-  "From: me@proton.me",
+  "From: me@example.org",
   "Subject: =?utf-8?B?RndkOiBJbnRlcnZpZXcg4oCTIG5leHQgc3RlcHM=?=",
-  "Message-ID: <fwd-2@proton.me>",
+  "Message-ID: <fwd-2@example.org>",
   'Content-Type: multipart/mixed; boundary="b1"',
   "",
   "--b1",
@@ -153,7 +153,7 @@ describe("filing and reading", () => {
   });
 
   it("files an inline forward under the original sender", async () => {
-    expect(await deliver("me@proton.me", INLINE)).toEqual([]);
+    expect(await deliver("me@example.org", INLINE)).toEqual([]);
     const { messages } = await ok("mail_list", { search: "Lead Front End" });
     expect(messages[0]).toMatchObject({
       original_from: "Jane Recruiter <jane@agency.example>",
@@ -163,13 +163,13 @@ describe("filing and reading", () => {
     const got = await ok("mail_get", { ids: [messages[0].id, 999999] });
     expect(got["missing"]).toEqual([999999]);
     const full = got["messages"][0];
-    expect(full["envelope_from"]).toBe("me@proton.me");
+    expect(full["envelope_from"]).toBe("me@example.org");
     expect(full["text"]).toContain("open to a chat");
     expect(full["raw_kept"]).toBe(true);
   });
 
   it("files a forward-as-attachment under the attached message's sender", async () => {
-    expect(await deliver("someone@proton.me", ATTACHED)).toEqual([]); // @proton.me is allowed
+    expect(await deliver("someone@example.org", ATTACHED)).toEqual([]); // @example.org is allowed
     const { messages } = await ok("mail_list", { search: "second interview" });
     expect(messages[0]).toMatchObject({
       original_from: "Sam Hiring <sam@company.example>",
@@ -191,8 +191,8 @@ describe("filing and reading", () => {
   it("keeps a big attachment in R2 and reads a document back as Markdown, converting once", async () => {
     const big = new Uint8Array(2_500_000).fill(65); // over the old 1.9 MB D1 limit
     const raw = [
-      "From: me@proton.me",
-      "Message-ID: <fwd-big@proton.me>",
+      "From: me@example.org",
+      "Message-ID: <fwd-big@example.org>",
       "Subject: Big JD",
       'Content-Type: multipart/mixed; boundary="d"',
       "",
@@ -213,7 +213,7 @@ describe("filing and reading", () => {
     for (let i = 0; i < big.length; i += 0x6000)
       b64 += btoa(String.fromCharCode(...big.subarray(i, i + 0x6000)));
     const body = b64.replace(/(.{76})/g, "$1\r\n");
-    expect(await deliver("me@proton.me", raw.replace("BODY", body))).toEqual([]);
+    expect(await deliver("me@example.org", raw.replace("BODY", body))).toEqual([]);
 
     const { messages } = await ok("mail_list", { search: "big one" });
     const [mail] = (await ok("mail_get", { ids: [messages[0].id] }))["messages"];
@@ -266,8 +266,8 @@ describe("filing and reading", () => {
 
   it("converts a Word file sent with its real type, not mistaking it for XML text", async () => {
     const raw = [
-      "From: me@proton.me",
-      "Message-ID: <fwd-docx@proton.me>",
+      "From: me@example.org",
+      "Message-ID: <fwd-docx@example.org>",
       "Subject: Word JD",
       'Content-Type: multipart/mixed; boundary="w"',
       "",
@@ -283,7 +283,7 @@ describe("filing and reading", () => {
       "UEsDBBQAAAAIAA==",
       "--w--",
     ].join("\r\n");
-    await deliver("me@proton.me", raw);
+    await deliver("me@example.org", raw);
     const { messages } = await ok("mail_list", { search: "Word JD attached" });
     const [mail] = (await ok("mail_get", { ids: [messages[0].id] }))["messages"];
     let calls = 0;
@@ -312,8 +312,8 @@ describe("filing and reading", () => {
 
   it("opens a text attachment as text", async () => {
     const raw = [
-      "From: me@proton.me",
-      "Message-ID: <fwd-3@proton.me>",
+      "From: me@example.org",
+      "Message-ID: <fwd-3@example.org>",
       "Subject: Notes",
       'Content-Type: multipart/mixed; boundary="c"',
       "",
@@ -328,7 +328,7 @@ describe("filing and reading", () => {
       "company,role\r\nZeller,Staff FE",
       "--c--",
     ].join("\r\n");
-    await deliver("me@proton.me", raw);
+    await deliver("me@example.org", raw);
     const { messages } = await ok("mail_list", { search: "Notes attached" });
     const [mail] = (await ok("mail_get", { ids: [messages[0].id] }))["messages"];
     const r = (await call("mail_get_attachment", { id: mail.files[0].id })) as Json;
@@ -351,32 +351,32 @@ describe("filing and reading", () => {
 
   it("reads Proton's attribution-line forward, keeping the forwarder's note", async () => {
     const raw = [
-      "From: Stefano Perfili <me@proton.me>",
-      "Subject: Fw: Message replied: Principle Lead Engineer",
-      "Message-ID: <fwd-proton@proton.me>",
+      "From: Test User <me@example.org>",
+      "Subject: Fw: Message replied: Lead Engineer role",
+      "Message-ID: <fwd-proton@example.org>",
       "Content-Type: text/plain; charset=utf-8",
       "",
       "I never got back to her",
       "",
       "-------- Original Message --------",
-      "On Wednesday, 11/04/26 at 21:44 Courtney-Amber Paioni <hit-reply@linkedin.com> wrote:",
+      "On Wednesday, 11/04/26 at 21:44 Jane Recruiter <hit-reply@jobs.example> wrote:",
       "",
-      "> Hey Stefano, it's absolutely not too late.",
+      "> Hey Alex, it's absolutely not too late.",
     ].join("\r\n");
-    await deliver("me@proton.me", raw);
+    await deliver("me@example.org", raw);
     const { messages } = await ok("mail_list", { search: "absolutely not too late" });
     expect(messages[0]).toMatchObject({
-      original_from: "Courtney-Amber Paioni <hit-reply@linkedin.com>",
+      original_from: "Jane Recruiter <hit-reply@jobs.example>",
       original_date: "4 Nov 2026",
       original_time: "21:44",
       original_date_iso: "2026-11-04",
       original_date_text: "Wednesday, 11/04/26 at 21:44",
-      subject: "Message replied: Principle Lead Engineer",
+      subject: "Message replied: Lead Engineer role",
       forwarder_note: "I never got back to her",
     });
     const [full] = (await ok("mail_get", { ids: [messages[0].id] }))["messages"];
     expect(full).toMatchObject({
-      original_from: "Courtney-Amber Paioni <hit-reply@linkedin.com>",
+      original_from: "Jane Recruiter <hit-reply@jobs.example>",
       forwarder_note: "I never got back to her",
     });
     expect(full.text).toContain("I never got back to her"); // the note stays in the text too
@@ -384,7 +384,7 @@ describe("filing and reading", () => {
 
   it("does not file the same Message-ID twice", async () => {
     const before = (await ok("mail_status"))["total"];
-    await deliver("me@proton.me", INLINE);
+    await deliver("me@example.org", INLINE);
     expect((await ok("mail_status"))["total"]).toBe(before);
   });
 

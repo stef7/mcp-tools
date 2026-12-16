@@ -1,5 +1,6 @@
 /**
- * mcp-righttoknow, against trimmed copies of what righttoknow.org.au really sent (27 Nov 2026).
+ * mcp-righttoknow, against trimmed copies shaped like what righttoknow.org.au sends.
+ * Every name, id and message in them is made up.
  * The site is never called: `fetch` is stubbed per test, and mcp-fetch is a stub binding.
  */
 import { createExecutionContext, env } from "cloudflare:test";
@@ -28,7 +29,7 @@ type Spec = {
   inputSchema: { required?: string[] };
 };
 type Out = { content: { text: string }[]; isError?: boolean };
-const REQ = "https://www.righttoknow.org.au/request/internal_anu_correspondence_conc";
+const REQ = "https://www.righttoknow.org.au/request/correspondence_about_procuremen";
 
 /** mcp-fetch's fetch_url, cached copies and all, as a stub: answers from `pages`, logs each call. */
 const fakeFetch = (pages: (args: Record<string, unknown>) => string) => {
@@ -48,25 +49,25 @@ const run = async (name: string, args: object, e?: Env) =>
   (await worker(e).call(name, args)) as Out;
 const json = (r: Out) => JSON.parse(r.content[0]!.text);
 
-/** `/feed/search/antisemitism.json`, two events. */
+/** `/feed/search/procurement.json`, two events. */
 const SEARCH: RawEvent[] = [
   {
-    id: 525741,
+    id: 600003,
     event_type: "response",
     created_at: "2026-11-27T13:48:04.554+11:00",
     described_state: null,
     calculated_state: null,
     last_described_at: null,
-    incoming_message_id: 51880,
+    incoming_message_id: 40003,
     outgoing_message_id: null,
     comment_id: null,
     display_status: "Response",
     snippet:
-      '...ivities;\n• inform debate on a matter of public importance. There is significant public interest in how\nthe University responds to complaints alleging <span class="highlight">antisemitism</span>. This matter has been raised at\nSenate Estimates on 5 June and 29 October 2026 and reported in the national press, and it\nsits alongside the work of...',
+      '...ivities;\n• inform debate on a matter of public importance. There is public interest in how\nthe University handles complaints about <span class="highlight">procurement</span>. This matter has been\nreported in the press, and it\nsits alongside the work of...',
     info_request: {
-      id: 15604,
-      url_title: "internal_anu_correspondence_conc",
-      title: "Internal ANU correspondence concerning Dr Andrew Hammond, March to August 2026",
+      id: 20001,
+      url_title: "correspondence_about_procuremen",
+      title: "Correspondence about procurement, March to August 2026",
       display_status: "Awaiting classification",
     },
     public_body: {
@@ -75,25 +76,25 @@ const SEARCH: RawEvent[] = [
       name: "Australian National University",
       short_name: "ANU",
     },
-    user: { id: 10154, url_name: "s_p", name: "S P" },
+    user: { id: 10001, url_name: "test_user", name: "Test User" },
   },
   {
-    id: 525727,
+    id: 600004,
     event_type: "response",
     created_at: "2026-11-27T08:38:54.562+11:00",
     described_state: null,
     calculated_state: null,
     last_described_at: null,
-    incoming_message_id: 51872,
+    incoming_message_id: 40004,
     outgoing_message_id: null,
     comment_id: null,
     display_status: "Response",
     snippet:
-      '...eedom of Information Act\n 1982 (Cth), for documents held by the Department, including documents of\n the Office of Australia\'s Special Envoy to Combat <span class="highlight">Antisemitism</span>.\n\n The Australian Government response to the Special Envoy\'s Plan to Combat\n <span class="highlight">Antisemitism</span>, published by the Department, records that the Special Envo...',
+      '...eedom of Information Act\n 1982 (Cth), for documents held by the Department about its\n <span class="highlight">Procurement</span> training.\n\n The Department\'s guide to\n <span class="highlight">Procurement</span>, published by the Department, records that the training mod...',
     info_request: {
-      id: 15912,
-      url_title: "development_of_the_building_an_u",
-      title: 'Development of the "Building an understanding of antisemitism" eLearn module',
+      id: 20002,
+      url_title: "development_of_the_buying_well_e",
+      title: 'Development of the "Buying well" eLearn module',
       display_status: "Awaiting classification",
     },
     public_body: {
@@ -102,29 +103,29 @@ const SEARCH: RawEvent[] = [
       name: "Department of Home Affairs",
       short_name: "Home Affairs",
     },
-    user: { id: 10267, url_name: "mekomit_dotexe", name: "Mekomit Dotexe" },
+    user: { id: 10002, url_name: "other_user", name: "Other User" },
   },
 ];
 
-/** `/request/internal_anu_correspondence_conc/feed.json`, three of its events. */
+/** `/request/correspondence_about_procuremen/feed.json`, three of its events. */
 const REQUEST_FEED: RawEvent[] = [
   {
-    id: 525741,
+    id: 600003,
     event_type: "response",
     created_at: "2026-11-27T13:48:04.554+11:00",
     described_state: null,
     calculated_state: null,
     last_described_at: null,
-    incoming_message_id: 51880,
+    incoming_message_id: 40003,
     outgoing_message_id: null,
     comment_id: null,
     display_status: "Response",
     snippet:
-      "Dear S P,\n\n &nbsp;\n\n I refer to your request for access to documents under the Freedom of\n Information Act 1982 (Cth) (the FOI Act), reference FOI 202600332...",
+      "Dear Test User,\n\n &nbsp;\n\n I refer to your request for access to documents under the Freedom of\n Information Act 1982 (Cth) (the FOI Act), reference FOI 202600001...",
     info_request: {
-      id: 15604,
-      url_title: "internal_anu_correspondence_conc",
-      title: "Internal ANU correspondence concerning Dr Andrew Hammond, March to August 2026",
+      id: 20001,
+      url_title: "correspondence_about_procuremen",
+      title: "Correspondence about procurement, March to August 2026",
       display_status: "Awaiting classification",
     },
     public_body: {
@@ -133,25 +134,25 @@ const REQUEST_FEED: RawEvent[] = [
       name: "Australian National University",
       short_name: "ANU",
     },
-    user: { id: 10154, url_name: "s_p", name: "S P" },
+    user: { id: 10001, url_name: "test_user", name: "Test User" },
   },
   {
-    id: 522775,
+    id: 600002,
     event_type: "response",
     created_at: "2026-10-06T16:04:21.701+11:00",
     described_state: null,
     calculated_state: "waiting_response",
     last_described_at: "2026-10-19T23:59:04.053+11:00",
-    incoming_message_id: 50918,
+    incoming_message_id: 40002,
     outgoing_message_id: null,
     comment_id: null,
     display_status: "Awaiting response",
     snippet:
-      "Dear S P,\n\nI refer to your two requests for access to documents under the Freedom of Information Act 1982 (Cth) (the FOI Act), received by the Australi...",
+      "Dear Test User,\n\nI refer to your two requests for access to documents under the Freedom of Information Act 1982 (Cth) (the FOI Act), received by the Australi...",
     info_request: {
-      id: 15604,
-      url_title: "internal_anu_correspondence_conc",
-      title: "Internal ANU correspondence concerning Dr Andrew Hammond, March to August 2026",
+      id: 20001,
+      url_title: "correspondence_about_procuremen",
+      title: "Correspondence about procurement, March to August 2026",
       display_status: "Awaiting classification",
     },
     public_body: {
@@ -160,25 +161,25 @@ const REQUEST_FEED: RawEvent[] = [
       name: "Australian National University",
       short_name: "ANU",
     },
-    user: { id: 10154, url_name: "s_p", name: "S P" },
+    user: { id: 10001, url_name: "test_user", name: "Test User" },
   },
   {
-    id: 517967,
+    id: 600001,
     event_type: "sent",
     created_at: "2026-09-08T22:05:02.175+10:00",
     described_state: "waiting_response",
     calculated_state: "waiting_response",
     last_described_at: "2026-09-08T22:05:02.418+10:00",
     incoming_message_id: null,
-    outgoing_message_id: 32450,
+    outgoing_message_id: 30001,
     comment_id: null,
     display_status: "Clarification",
     snippet:
-      "Under the Freedom of Information Act 1982 (Cth), I request the documents described below, held by any of the Specified Officers during the Period.\n\nDE...",
+      "Under the Freedom of Information Act 1982 (Cth), I request the documents described below, held by the University during the Period.\n\nDE...",
     info_request: {
-      id: 15604,
-      url_title: "internal_anu_correspondence_conc",
-      title: "Internal ANU correspondence concerning Dr Andrew Hammond, March to August 2026",
+      id: 20001,
+      url_title: "correspondence_about_procuremen",
+      title: "Correspondence about procurement, March to August 2026",
       display_status: "Awaiting classification",
     },
     public_body: {
@@ -187,14 +188,14 @@ const REQUEST_FEED: RawEvent[] = [
       name: "Australian National University",
       short_name: "ANU",
     },
-    user: { id: 10154, url_name: "s_p", name: "S P" },
+    user: { id: 10001, url_name: "test_user", name: "Test User" },
   },
 ];
 
 const META = {
-  id: 15604,
-  url_title: "internal_anu_correspondence_conc",
-  title: "Internal ANU correspondence concerning Dr Andrew Hammond, March to August 2026",
+  id: 20001,
+  url_title: "correspondence_about_procuremen",
+  title: "Correspondence about procurement, March to August 2026",
   created_at: "2026-09-08T22:05:01.807+10:00",
   updated_at: "2026-11-27T13:48:04.604+11:00",
   described_state: "waiting_response",
@@ -202,7 +203,7 @@ const META = {
   awaiting_description: true,
   law_used: "foi",
   tags: [],
-  user: { id: 10154, url_name: "s_p", name: "S P" },
+  user: { id: 10001, url_name: "test_user", name: "Test User" },
   public_body: {
     id: 723,
     url_name: "anu",
@@ -211,27 +212,27 @@ const META = {
   },
   info_request_events: [
     {
-      id: 517967,
+      id: 600001,
       event_type: "sent",
       created_at: "2026-09-08T22:05:02.175+10:00",
       described_state: "waiting_response",
       calculated_state: "waiting_response",
       incoming_message_id: null,
-      outgoing_message_id: 32450,
+      outgoing_message_id: 30001,
       comment_id: null,
     },
     {
-      id: 522775,
+      id: 600002,
       event_type: "response",
       created_at: "2026-10-06T16:04:21.701+11:00",
       described_state: null,
       calculated_state: "waiting_response",
-      incoming_message_id: 50918,
+      incoming_message_id: 40002,
       outgoing_message_id: null,
       comment_id: null,
     },
     {
-      id: 523590,
+      id: 600005,
       event_type: "overdue",
       created_at: "2026-10-09T00:00:00.000+11:00",
       described_state: null,
@@ -243,55 +244,55 @@ const META = {
   ],
 };
 
-const PAGE = `<div class="outgoing correspondence js-collapsible" id="outgoing-32695">
+const PAGE = `<div class="outgoing correspondence js-collapsible" id="outgoing-30002">
     <div class="correspondence__header correspondence__header--with-delivery-status">
       <span class="correspondence__header__author js-collapsible-trigger">
-        S P
+        Test User
       </span>
-      <a class="correspondence__header__date" href="#outgoing-32695">
+      <a class="correspondence__header__date" href="#outgoing-30002">
           <time datetime="2026-09-24T16:36:19+10:00" title="2026-09-24 16:36:19 +1000">September 24, 2026</time>
 </a>
     </div>
     <div class="correspondence_text">
       <div><p>Good afternoon,</p>
 
-<p>For Categories 1 and 2, &#8220;between Specified Officers&#8221; should also include file notes.
+<p>For item 1, &#8220;correspondence&#8221; should also include file notes.
 <br />Thank you.</p></div>
     </div>
     <p class="event_actions">
     </p>
 </div>
-<div class="incoming correspondence normal js-collapsible" id="incoming-50918">
+<div class="incoming correspondence normal js-collapsible" id="incoming-40002">
   <div class="correspondence__header">
     <span class="correspondence__header__author js-collapsible-trigger">
         Freedom of Information,
         Australian National University
     </span>
-    <a class="correspondence__header__date" href="#incoming-50918">
+    <a class="correspondence__header__date" href="#incoming-40002">
       <time datetime="2026-10-06T16:03:44+11:00" title="2026-10-06 16:03:44 +1100">October 06, 2026</time>
 </a>  </div>
     <div class="correspondence_text">
         <div class="attachments">
     <div class="attachments__header"><h3>1 Attachment</h3></div>
     <ul class="list-of-attachments">
-        <li class="attachment" id="attachment-158118">
-            <a href="/request/internal_anu_correspondence_conc/response/50918/attach/2/FOIs%20202600332%20Consultation.pdf?cookie_passthrough=1"><img class="attachment__image" alt="Attachment" src="/x.png" /></a>
+        <li class="attachment" id="attachment-70002">
+            <a href="/request/correspondence_about_procuremen/response/40002/attach/2/FOIs%20202600001%20Consultation.pdf?cookie_passthrough=1"><img class="attachment__image" alt="Attachment" src="/x.png" /></a>
             <p class="attachment__name">
-              FOIs 202600332 Consultation.pdf
+              FOIs 202600001 Consultation.pdf
             </p>
             <p class="attachment__meta">
               772K
-                <a href="/request/internal_anu_correspondence_conc/response/50918/attach/html/2/FOIs%20202600332%20Consultation.pdf.html">View</a>
-              <a href="/request/internal_anu_correspondence_conc/response/50918/attach/2/FOIs%20202600332%20Consultation.pdf?cookie_passthrough=1">Download</a>
+                <a href="/request/correspondence_about_procuremen/response/40002/attach/html/2/FOIs%20202600001%20Consultation.pdf.html">View</a>
+              <a href="/request/correspondence_about_procuremen/response/40002/attach/2/FOIs%20202600001%20Consultation.pdf?cookie_passthrough=1">Download</a>
             </p>
 </li>    </ul>
     <a href="#" class="attachments__show-more" style="display: none;" data-show-all="Show all attachments" data-show-fewer="Show fewer attachments"></a>
   </div>
 
-<div id="attachment-158117">
-    <p>Dear S P,</p>
+<div id="attachment-70001">
+    <p>Dear Test User,</p>
 <p>This is a notice under section 24AB of the FOI Act.</p>
-<p><span class="unfold_link"><a href="?unfold=1#incoming-50918">show quoted sections</a></span></p>
+<p><span class="unfold_link"><a href="?unfold=1#incoming-40002">show quoted sections</a></span></p>
 </div>
     </div>
     <p class="event_actions">
@@ -305,11 +306,11 @@ const stubJson = (asked: string[] = []) =>
     const url = new URL(String(input instanceof Request ? input.url : input));
     asked.push(url.pathname);
     if (
-      url.pathname === "/request/15604.json" ||
-      url.pathname === "/request/internal_anu_correspondence_conc.json"
+      url.pathname === "/request/20001.json" ||
+      url.pathname === "/request/correspondence_about_procuremen.json"
     )
       return Response.json(META);
-    if (url.pathname === "/request/internal_anu_correspondence_conc/feed.json")
+    if (url.pathname === "/request/correspondence_about_procuremen/feed.json")
       return Response.json(REQUEST_FEED);
     if (url.pathname.startsWith("/feed/")) return Response.json(SEARCH);
     throw new Error(`Unexpected fetch of ${url.pathname}`);
@@ -345,23 +346,23 @@ describe("feed events", () => {
   it("carry the request's slug, so nothing needs an event link resolved", () => {
     const [a, b] = SEARCH.map(toEntry);
     expect(a).toMatchObject({
-      event_id: 525741,
+      event_id: 600003,
       type: "response",
-      request: { slug: "internal_anu_correspondence_conc", id: 15604 },
+      request: { slug: "correspondence_about_procuremen", id: 20001 },
       authority: { slug: "anu", short_name: "ANU" },
-      requester: { slug: "s_p", name: "S P" },
-      url: `${REQ}#incoming-51880`,
+      requester: { slug: "test_user", name: "Test User" },
+      url: `${REQ}#incoming-40003`,
     });
     // The search hit's highlight markup is gone, and so are the entities.
-    expect(a!.snippet).toContain("complaints alleging antisemitism");
+    expect(a!.snippet).toContain("complaints about procurement");
     expect(a!.snippet).not.toMatch(/<|&nbsp;/);
     expect(b).toMatchObject({ authority: { slug: "home_affairs" } });
   });
 
   it("clean up a snippet's markup and spacing", () => {
-    expect(cleanSnippet('Dear S P,\n\n &nbsp;\n\n I <span class="highlight">refer</span>...')).toBe(
-      "Dear S P, I refer...",
-    );
+    expect(
+      cleanSnippet('Dear Test User,\n\n &nbsp;\n\n I <span class="highlight">refer</span>...'),
+    ).toBe("Dear Test User, I refer...");
   });
 });
 
@@ -370,21 +371,23 @@ describe("the request page", () => {
     const [out, inc, ...rest] = parseCorrespondence(PAGE, REQ);
     expect(rest).toHaveLength(0);
     expect(out).toMatchObject({
-      id: "outgoing-32695",
-      author: "S P",
+      id: "outgoing-30002",
+      author: "Test User",
       date: "2026-09-24T16:36:19+10:00",
-      text: "Good afternoon,\n\nFor Categories 1 and 2, “between Specified Officers” should also include file notes.\nThank you.",
+      text: "Good afternoon,\n\nFor item 1, “correspondence” should also include file notes.\nThank you.",
       attachments: [],
     });
     expect(inc!.author).toBe("Freedom of Information, Australian National University");
     // The attachment list and the "show quoted sections" link are not part of the text.
-    expect(inc!.text).toBe("Dear S P,\n\nThis is a notice under section 24AB of the FOI Act.");
+    expect(inc!.text).toBe(
+      "Dear Test User,\n\nThis is a notice under section 24AB of the FOI Act.",
+    );
     expect(inc!.attachments).toEqual([
       {
-        name: "FOIs 202600332 Consultation.pdf",
+        name: "FOIs 202600001 Consultation.pdf",
         size: "772K",
-        url: `${REQ}/response/50918/attach/2/FOIs%20202600332%20Consultation.pdf?cookie_passthrough=1`,
-        view_url: `${REQ}/response/50918/attach/html/2/FOIs%20202600332%20Consultation.pdf.html`,
+        url: `${REQ}/response/40002/attach/2/FOIs%20202600001%20Consultation.pdf?cookie_passthrough=1`,
+        view_url: `${REQ}/response/40002/attach/html/2/FOIs%20202600001%20Consultation.pdf.html`,
       },
     ]);
   });
@@ -413,14 +416,14 @@ describe("the request page", () => {
 
 describe("references", () => {
   it("take a slug, an id or a request URL, and refuse an event link", () => {
-    expect(requestRef("internal_anu_correspondence_conc")).toEqual({
-      slug: "internal_anu_correspondence_conc",
+    expect(requestRef("correspondence_about_procuremen")).toEqual({
+      slug: "correspondence_about_procuremen",
     });
-    expect(requestRef("15604")).toEqual({ id: "15604" });
-    expect(requestRef(`${REQ}#incoming-50918`)).toEqual({
-      slug: "internal_anu_correspondence_conc",
+    expect(requestRef("20001")).toEqual({ id: "20001" });
+    expect(requestRef(`${REQ}#incoming-40002`)).toEqual({
+      slug: "correspondence_about_procuremen",
     });
-    expect(() => requestRef("https://www.righttoknow.org.au/request_event/525741")).toThrow(/slug/);
+    expect(() => requestRef("https://www.righttoknow.org.au/request_event/600003")).toThrow(/slug/);
     expect(slugOf("https://www.righttoknow.org.au/body/home_affairs", "body")).toBe("home_affairs");
   });
 });
@@ -429,41 +432,41 @@ describe("righttoknow_request", () => {
   it("joins the request's JSON and its feed's snippets, loading no HTML", async () => {
     const asked: string[] = [];
     stubJson(asked);
-    const out = json(await run("righttoknow_request", { request: "15604" }));
+    const out = json(await run("righttoknow_request", { request: "20001" }));
     expect(asked).toEqual([
-      "/request/15604.json",
-      "/request/internal_anu_correspondence_conc/feed.json",
+      "/request/20001.json",
+      "/request/correspondence_about_procuremen/feed.json",
     ]);
     expect(out).toMatchObject({
-      slug: "internal_anu_correspondence_conc",
+      slug: "correspondence_about_procuremen",
       authority: { slug: "anu" },
-      requester: { slug: "s_p" },
+      requester: { slug: "test_user" },
     });
     expect(out.events.map((e: { message?: string }) => e.message)).toEqual([
-      "outgoing-32450",
-      "incoming-50918",
+      "outgoing-30001",
+      "incoming-40002",
       undefined,
     ]);
-    expect(out.events[1].snippet).toMatch(/^Dear S P, I refer to your two requests/);
+    expect(out.events[1].snippet).toMatch(/^Dear Test User, I refer to your two requests/);
   });
 
   it("gives messages in full from the cached page, snippets where it has none", async () => {
     stubJson();
-    // PAGE holds outgoing-32695 and incoming-50918; META's events are outgoing-32450 and
-    // incoming-50918, so one comes from the cached page and one stays a snippet.
+    // PAGE holds outgoing-30002 and incoming-40002; META's events are outgoing-30001 and
+    // incoming-40002, so one comes from the cached page and one stays a snippet.
     const { calls, env: e } = fakeFetch(() => PAGE);
-    const out = json(await run("righttoknow_request", { request: REQ, max_chars: 20 }, e));
+    const out = json(await run("righttoknow_request", { request: REQ, max_chars: 26 }, e));
     expect(calls).toEqual([{ name: "fetch_url", url: REQ, format: "raw", cache_only: true }]);
     const [sent, response] = out.events;
-    expect(sent).toMatchObject({ message: "outgoing-32450", more: "righttoknow_full_request" });
+    expect(sent).toMatchObject({ message: "outgoing-30001", more: "righttoknow_full_request" });
     expect(sent.snippet).toMatch(/^Under the Freedom of Information Act/);
     expect(response).toMatchObject({
-      message: "incoming-50918",
+      message: "incoming-40002",
       author: "Freedom of Information, Australian National University",
-      text: "Dear S P,\n\nThis is a […]",
+      text: "Dear Test User,\n\nThis is a […]",
       truncated: true,
-      length: 62,
-      attachments: [{ name: "FOIs 202600332 Consultation.pdf" }],
+      length: 68,
+      attachments: [{ name: "FOIs 202600001 Consultation.pdf" }],
     });
     expect(response.more).toBeUndefined();
     expect(out.full_text).toMatch(/cached 2026-11-20; 1 newer message/);
@@ -477,7 +480,7 @@ describe("righttoknow_request", () => {
     const { env: e } = fakeFetch(() => page);
     const all = json(await run("righttoknow_request", { request: REQ }, e));
     expect(all.events[1].text).toHaveLength(1_000 + " […]".length);
-    const one = json(await run("righttoknow_request", { request: REQ, ids: ["50918"] }, e));
+    const one = json(await run("righttoknow_request", { request: REQ, ids: ["40002"] }, e));
     expect(one.events[0].text).toHaveLength(15_000 + " […]".length);
     expect(one.events[0].length).toBeGreaterThan(20_000);
   });
@@ -485,11 +488,11 @@ describe("righttoknow_request", () => {
   it("picks messages by id, with or without their prefix", async () => {
     stubJson();
     const { env: e } = fakeFetch(() => PAGE);
-    const out = json(await run("righttoknow_request", { request: REQ, ids: ["50918"] }, e));
-    expect(out.events.map((ev: { message: string }) => ev.message)).toEqual(["incoming-50918"]);
+    const out = json(await run("righttoknow_request", { request: REQ, ids: ["40002"] }, e));
+    expect(out.events.map((ev: { message: string }) => ev.message)).toEqual(["incoming-40002"]);
     expect(out.events[0].truncated).toBeUndefined();
     const both = json(
-      await run("righttoknow_request", { request: REQ, ids: ["outgoing-32450", "50918"] }, e),
+      await run("righttoknow_request", { request: REQ, ids: ["outgoing-30001", "40002"] }, e),
     );
     expect(both.events).toHaveLength(2);
   });
@@ -497,9 +500,9 @@ describe("righttoknow_request", () => {
   it("takes ids sent as one string by a client with an older schema", async () => {
     stubJson();
     const { env: e } = fakeFetch(() => PAGE);
-    for (const ids of ['["incoming-50918"]', "incoming-50918", " 50918 , outgoing-32450"]) {
+    for (const ids of ['["incoming-40002"]', "incoming-40002", " 40002 , outgoing-30001"]) {
       const out = json(await run("righttoknow_request", { request: REQ, ids }, e));
-      expect(out.events.map((ev: { message: string }) => ev.message)).toContain("incoming-50918");
+      expect(out.events.map((ev: { message: string }) => ev.message)).toContain("incoming-40002");
     }
   });
 
@@ -540,14 +543,14 @@ describe("the feeds", () => {
       }),
     );
     expect(asked).toEqual(["/feed/search/%22Royal%20Commission%22%20requested_from%3Aanu.json"]);
-    expect(out.entries.map((e: { event_id: number }) => e.event_id)).toEqual([525741]);
+    expect(out.entries.map((e: { event_id: number }) => e.event_id)).toEqual([600003]);
   });
 
   it("read a request's feed at /request/<slug>/feed.json", async () => {
     const asked: string[] = [];
     stubJson(asked);
     await run("righttoknow_feed", { kind: "request", value: REQ });
-    expect(asked).toEqual(["/request/internal_anu_correspondence_conc/feed.json"]);
+    expect(asked).toEqual(["/request/correspondence_about_procuremen/feed.json"]);
   });
 });
 
@@ -556,7 +559,7 @@ describe("righttoknow_full_request", () => {
     const { calls, env: e } = fakeFetch(() => PAGE);
     const r = await run(
       "righttoknow_full_request",
-      { request: "internal_anu_correspondence_conc" },
+      { request: "correspondence_about_procuremen" },
       e,
     );
     expect(r.isError).toBe(true);
@@ -567,19 +570,19 @@ describe("righttoknow_full_request", () => {
   it("uses the cached page while it holds the newest message", async () => {
     stubJson();
     const { calls, env: e } = fakeFetch(() => PAGE);
-    // META's newest message is incoming-50918, which PAGE has.
+    // META's newest message is incoming-40002, which PAGE has.
     const out = json(
       await run(
         "righttoknow_full_request",
-        { request: "internal_anu_correspondence_conc", user_confirmed: true, max_chars: 0 },
+        { request: "correspondence_about_procuremen", user_confirmed: true, max_chars: 0 },
         e,
       ),
     );
     expect(calls).toEqual([{ name: "fetch_url", url: REQ, format: "raw", force: false }]);
     expect(out.page).toBe("cached copy, current");
     expect(out.messages.map((m: { id: string }) => m.id)).toEqual([
-      "outgoing-32695",
-      "incoming-50918",
+      "outgoing-30002",
+      "incoming-40002",
     ]);
   });
 
@@ -591,25 +594,25 @@ describe("righttoknow_full_request", () => {
     const out = json(
       await run(
         "righttoknow_full_request",
-        { request: REQ, user_confirmed: true, ids: ["incoming-50918"] },
+        { request: REQ, user_confirmed: true, ids: ["incoming-40002"] },
         e,
       ),
     );
     expect(out.messages).toHaveLength(1);
-    expect(out.messages[0]).toMatchObject({ id: "incoming-50918", truncated: true });
+    expect(out.messages[0]).toMatchObject({ id: "incoming-40002", truncated: true });
     expect(out.messages[0].text).toHaveLength(15_000 + " […]".length);
     expect(out.messages[0].length).toBeGreaterThan(16_000);
   });
 
   it("loads the page again once the request has a message the cached copy lacks", async () => {
     stubJson();
-    const fresh = PAGE.replace('id="incoming-50918"', 'id="incoming-50918"');
+    const fresh = PAGE.replace('id="incoming-40002"', 'id="incoming-40002"');
     const stale = PAGE.replace(/<div class="incoming[\s\S]*$/, "");
     const { calls, env: e } = fakeFetch((a) => (a.force ? fresh : stale));
     const out = json(
       await run(
         "righttoknow_full_request",
-        { request: "internal_anu_correspondence_conc", user_confirmed: true },
+        { request: "correspondence_about_procuremen", user_confirmed: true },
         e,
       ),
     );
@@ -626,7 +629,7 @@ describe("righttoknow_full_attachment", () => {
       await run(
         "righttoknow_full_attachment",
         {
-          url: `${REQ}/response/50918/attach/html/2/FOIs%20202600332%20Consultation.pdf.html`,
+          url: `${REQ}/response/40002/attach/html/2/FOIs%20202600001%20Consultation.pdf.html`,
           user_confirmed: true,
         },
         e,
@@ -635,7 +638,7 @@ describe("righttoknow_full_attachment", () => {
     expect(calls).toEqual([
       {
         name: "fetch_url",
-        url: `${REQ}/response/50918/attach/2/FOIs%20202600332%20Consultation.pdf`,
+        url: `${REQ}/response/40002/attach/2/FOIs%20202600001%20Consultation.pdf`,
         format: "markdown",
         force: false,
       },
@@ -727,9 +730,9 @@ describe("righttoknow_link", () => {
   });
 
   it("builds the forms on a request, and alerts on anything", async () => {
-    const slug = "internal_anu_correspondence_conc";
-    expect(await link({ action: "reply", request: REQ, incoming_message_id: 51880 })).toBe(
-      `${REQ}/followups/new/51880`,
+    const slug = "correspondence_about_procuremen";
+    expect(await link({ action: "reply", request: REQ, incoming_message_id: 40003 })).toBe(
+      `${REQ}/followups/new/40003`,
     );
     expect(await link({ action: "internal_review", request: slug })).toBe(
       `${REQ}/followups/new?internal_review=1`,
@@ -858,16 +861,16 @@ describe("repeated paragraphs", () => {
         "incoming-2",
         "2026-08-31T13:02:29+10:00",
         // The agency's restatement, hard-wrapped and with a curly apostrophe.
-        `Dear Mr Amir\n\nSCOPE:\n\n${scope.replace("staff between", "staff\nbetween")}\n\n` +
+        `Dear Mr Smith\n\nSCOPE:\n\n${scope.replace("staff between", "staff\nbetween")}\n\n` +
           `${cats.replace("'", "’")}\n\nThe estimated charge is $880.60.`,
       ),
     ]);
     expect(out.get("outgoing-1")!.omitted).toEqual([]);
     const reply = out.get("incoming-2")!;
-    // Short lines stay ("Dear Mr Amir", and "SCOPE:", which labels what the marker replaces);
+    // Short lines stay ("Dear Mr Smith", and "SCOPE:", which labels what the marker replaces);
     // only one caught between two repeats would go with them.
     expect(reply.text).toBe(
-      "Dear Mr Amir\n\nSCOPE:\n\n[2 paras (270 chars) repeated from outgoing-1 (2026-08-25)]" +
+      "Dear Mr Smith\n\nSCOPE:\n\n[2 paras (270 chars) repeated from outgoing-1 (2026-08-25)]" +
         "\n\nThe estimated charge is $880.60.",
     );
     expect(reply.omitted).toEqual([
@@ -889,10 +892,10 @@ describe("repeated paragraphs", () => {
   });
   it("are never cut through: a preview stops before a marker it would split", async () => {
     stubJson();
-    // incoming-50918 repeats outgoing-32695's second paragraph just before the 1,000 mark.
+    // incoming-40002 repeats outgoing-30002's second paragraph just before the 1,000 mark.
     const page = PAGE.replace(
       "<p>This is a notice under section 24AB of the FOI Act.</p>",
-      `<p>${"a".repeat(990)}</p>\n<p>For Categories 1 and 2, &#8220;between Specified Officers&#8221; ` +
+      `<p>${"a".repeat(990)}</p>\n<p>For item 1, &#8220;correspondence&#8221; ` +
         "should also include file notes.\n<br />Thank you.</p>",
     );
     const { env: e } = fakeFetch(() => page);
@@ -901,7 +904,7 @@ describe("repeated paragraphs", () => {
     expect(text).not.toContain("[1 para");
     expect(text).toMatch(/a \[…\]$/);
     expect(out.events[1].omitted).toEqual([
-      { from: "outgoing-32695", date: "2026-09-24", paragraphs: 1, chars: expect.any(Number) },
+      { from: "outgoing-30002", date: "2026-09-24", paragraphs: 1, chars: expect.any(Number) },
     ]);
   });
 });

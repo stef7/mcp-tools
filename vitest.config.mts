@@ -21,7 +21,7 @@ export default defineConfig({
           // mcp-wp's key for saved logins: 32 bytes, base64url. Tests save their own logins.
           LOGIN_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
           MAIL_READERS: "me@example.com",
-          MAIL_ALLOWED_FROM: "me@proton.me, @proton.me",
+          MAIL_ALLOWED_FROM: "me@example.org, @example.org",
           // The fake Todoist that test/global-setup.ts starts.
           TODOIST_API_BASE: "http://localhost:8793",
           // The fake Todoist's one account, so dav-todoist lets it sign in.

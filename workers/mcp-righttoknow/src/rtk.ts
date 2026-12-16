@@ -320,7 +320,7 @@ export type Omission = { from: string; date: string; paragraphs: number; chars: 
 
 /** Paragraphs, and list items within them, with the separators kept so the text can be rebuilt. */
 const UNIT_SPLIT = /(\n{2,}|\n(?=(?:\d{1,2}\.|\([a-z0-9]{1,3}\)|•)\s))/;
-/** Shorter than this ("Dear Mr Amir", "Kind regards") is kept even when repeated. */
+/** Shorter than this ("Dear Mr Smith", "Kind regards") is kept even when repeated. */
 const MIN_REPEAT = 60;
 
 /** Same words, whatever the line wrapping, case or curly quotes. */
