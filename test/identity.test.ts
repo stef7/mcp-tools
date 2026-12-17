@@ -106,6 +106,16 @@ describe("email addresses", () => {
     expect(rules("core/x.ts", `write to ${REAL}`)).toEqual(["1:email"]);
   });
 
+  it("pass GitHub's own shared addresses, such as Dependabot's sign-off", () => {
+    expect(
+      rules("COMMIT_EDITMSG", "Signed-off-by: dependabot[bot] <support@github.com>", {
+        prose: true,
+      }),
+    ).toEqual([]);
+    expect(rules("core/x.ts", "Committer: GitHub <noreply@github.com>")).toEqual([]);
+    expect(rules("core/x.ts", "someone@github.com")).toEqual(["1:email"]);
+  });
+
   it("are let through in existing test fixtures, but not in lines a change adds", () => {
     expect(rules("test/a.test.ts", REAL, { whole: true })).toEqual([]);
     expect(rules("test/a.test.ts", REAL)).toEqual(["1:email"]);
