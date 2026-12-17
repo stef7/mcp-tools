@@ -53,6 +53,12 @@ const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const PLACEHOLDER_EMAIL =
   /@((?:[\w-]+\.)*example(?:\.(?:com|org|net))?|(?:[\w-]+\.)+(?:test|invalid|localhost|example)|noreply\.anthropic\.com|anthropic\.com|[\d.]+)$/i;
 
+/**
+ * GitHub's own shared addresses, which name no person: Dependabot signs its commits off as
+ * `support@github.com`, and commits made on github.com have `noreply@github.com` as committer.
+ */
+const GITHUB_SHARED = new Set(["support@github.com", "noreply@github.com"]);
+
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -105,7 +111,7 @@ export const check = ({
       // Package scopes and decorators (`@cloudflare/x`) have no dot-domain after the @, so the
       // pattern skips them; what is left is an address.
       // `git@github.com` and the like are a host's shared login, not a person.
-      if (PLACEHOLDER_EMAIL.test(a) || a.startsWith("git@")) continue;
+      if (PLACEHOLDER_EMAIL.test(a) || a.startsWith("git@") || GITHUB_SHARED.has(a)) continue;
       if (a === own || !fixtures) add(n, "email", "an email address; use you@example.com.");
     }
 
