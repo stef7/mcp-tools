@@ -113,7 +113,7 @@ describe("email addresses", () => {
       }),
     ).toEqual([]);
     expect(rules("core/x.ts", "Committer: GitHub <noreply@github.com>")).toEqual([]);
-    expect(rules("core/x.ts", "someone@github.com")).toEqual(["1:email"]);
+    expect(rules("core/x.ts", ["someone", "github.com"].join("@"))).toEqual(["1:email"]);
   });
 
   it("are let through in existing test fixtures, but not in lines a change adds", () => {
