@@ -15,6 +15,7 @@ import { forgetSpecs, parseSpec } from "../workers/mcp-openapi/src/apis";
 import { argName, opNames } from "../workers/mcp-openapi/src/tools";
 import { explain, scrubber, send } from "../workers/mcp-openapi/src/http";
 import { buildIndex, checkCall, type Index } from "../core/openapi";
+import { BROWSER_UA } from "../core/web";
 import adsSpec from "./fixtures/openai-ads-openapi.json";
 
 const base = inject("openapiBase");
@@ -37,6 +38,7 @@ type Logged = {
   path: string;
   query: [string, string][];
   authorization?: string;
+  userAgent?: string;
   idempotencyKey?: string;
   contentType?: string;
   body?: Json;
@@ -407,5 +409,85 @@ describe("modes and URLs", () => {
     expect(u("/openai-ads")).toEqual({ api: "openai-ads" });
     expect(u("/")).toBeNull();
     expect(u("/favicon.ico")).toBeNull();
+  });
+});
+
+describe("a spec by URL, read-only, as GitHub's own is used", () => {
+  /** The connector a GitHub reader would use: the spec's URL in the path, plus ?readonly. */
+  const gh = `?spec=${encodeURIComponent(`${base}/specs/github.json`)}`;
+  const ro = `${gh}&readonly`;
+  const issue = { owner: "example-org", repo: "example-repo", issue_number: 42 };
+
+  it("offers only GET operations, and no write arguments, with ?readonly", async () => {
+    const each = await tools(ro, withKey);
+    expect(each.map((t) => t.name).sort()).toEqual([
+      "openapi_issues_get",
+      "openapi_issues_list_events_for_timeline",
+      "openapi_rate_limit_get",
+    ]);
+    expect(each.every((t) => t.annotations["readOnlyHint"])).toBe(true);
+    const search = await tools(`${ro}&mode=search`, withKey);
+    const callTool = search.find((t) => t.name === "openapi_call")!;
+    expect(callTool.inputSchema.properties["method"]!["enum"]).toEqual(["GET"]);
+    expect(callTool.inputSchema.properties["user_confirmed"]).toBeUndefined();
+    expect(callTool.description).toContain("personal details");
+    // Without it the write is there, behind user_confirmed as before; =0 means without.
+    expect((await tools(`${gh}&readonly=0`, withKey)).length).toBe(4);
+  });
+
+  it("reads with the token as Bearer and the shared User-Agent, showing rate-limit headers", async () => {
+    const r = await ok(ro, "openapi_issues_get", issue);
+    expect(r["response"]).toMatchObject({
+      state_reason: "completed",
+      closed_by: { login: "octocat" },
+    });
+    expect(r["headers"]).toEqual({
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4999",
+      "x-github-sso": "required",
+    });
+    expect(await last()).toMatchObject({
+      path: "/gh/repos/example-org/example-repo/issues/42",
+      authorization: `Bearer ${TOKEN}`,
+      userAgent: BROWSER_UA,
+    });
+    expect(JSON.stringify(r)).not.toContain(TOKEN);
+    const rate = await ok(ro, "openapi_rate_limit_get");
+    expect(rate["response"]["resources"]["core"]["limit"]).toBe(5000);
+  });
+
+  it("pages with per_page and page, and shows the Link header", async () => {
+    const r = await ok(ro, "openapi_issues_list_events_for_timeline", {
+      ...issue,
+      per_page: 2,
+      page: 3,
+    });
+    expect(r["response"].map((e: Json) => e["event"])).toEqual(["labeled", "closed"]);
+    expect(r["headers"]["link"]).toContain('page=4>; rel="next"');
+    expect((await last()).query).toEqual([
+      ["per_page", "2"],
+      ["page", "3"],
+    ]);
+  });
+
+  it("refuses every other method before anything is sent, confirmed or not", async () => {
+    for (const method of ["POST", "post", "PATCH", "DELETE"]) {
+      const text = await fails(`${ro}&mode=search`, "openapi_call", {
+        method,
+        path: "/repos/{owner}/{repo}/issues/{issue_number}/comments",
+        path_params: issue,
+        body: { body: "hello" },
+        user_confirmed: true,
+      });
+      expect(text).toContain("read-only");
+    }
+    expect(await requests()).toEqual([]);
+  });
+
+  it("lets a preset be read-only too, and ?readonly=0 cannot undo it", async () => {
+    vars["OPENAPI_PRESETS"] = JSON.stringify({
+      gh: { spec: `${base}/specs/github.json`, readOnly: true },
+    });
+    expect((await tools("?api=gh&readonly=0", withKey)).length).toBe(3);
   });
 });

@@ -4,9 +4,12 @@
  *   GET  /specs/openai-ads.json   OpenAI's own Ads spec (test/fixtures/openai-ads-openapi.json)
  *   GET  /specs/petstore.yaml     a small Swagger 2.0 document in YAML, API key in the query
  *   GET  /specs/broken.json       not JSON, not YAML
+ *   GET  /specs/github.json       a few of GitHub's REST operations, as GitHub describes them
  *   GET  /files/pixel.png         a file to upload by URL
  *   /v1/…                         the Ads API: needs `Authorization: Bearer <token>`
  *   /pets/…                       the petstore: needs `?api_key=<token>`
+ *   /gh/…                         that little GitHub: needs `Authorization: Bearer <token>`, and
+ *                                 answers with paging and rate-limit headers
  *
  * Every API request is answered with an echo of what arrived (method, path, query pairs in
  * order, the headers that matter, the body; multipart fields by name, with file sizes), so a
@@ -77,6 +80,77 @@ definitions:
       tag: { type: string }
 `;
 
+/** Shaped like GitHub's own description: no security scheme, shared parameters by $ref. */
+const GITHUB = JSON.stringify({
+  openapi: "3.0.3",
+  info: { title: "GitHub v3 REST API", version: "1.1.4" },
+  servers: [{ url: `http://localhost:${PORT}/gh` }],
+  paths: {
+    "/repos/{owner}/{repo}/issues/{issue_number}": {
+      get: {
+        operationId: "issues/get",
+        summary: "Get an issue",
+        parameters: [
+          { $ref: "#/components/parameters/owner" },
+          { $ref: "#/components/parameters/repo" },
+          { $ref: "#/components/parameters/issue-number" },
+        ],
+      },
+    },
+    "/repos/{owner}/{repo}/issues/{issue_number}/timeline": {
+      get: {
+        operationId: "issues/list-events-for-timeline",
+        summary: "List timeline events for an issue",
+        parameters: [
+          { $ref: "#/components/parameters/owner" },
+          { $ref: "#/components/parameters/repo" },
+          { $ref: "#/components/parameters/issue-number" },
+          { $ref: "#/components/parameters/per-page" },
+          { $ref: "#/components/parameters/page" },
+        ],
+      },
+    },
+    "/repos/{owner}/{repo}/issues/{issue_number}/comments": {
+      post: {
+        operationId: "issues/create-comment",
+        summary: "Create an issue comment",
+        parameters: [
+          { $ref: "#/components/parameters/owner" },
+          { $ref: "#/components/parameters/repo" },
+          { $ref: "#/components/parameters/issue-number" },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["body"],
+                properties: { body: { type: "string" } },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/rate_limit": { get: { operationId: "rate-limit/get", summary: "Get rate limit status" } },
+  },
+  components: {
+    parameters: {
+      owner: { name: "owner", in: "path", required: true, schema: { type: "string" } },
+      repo: { name: "repo", in: "path", required: true, schema: { type: "string" } },
+      "issue-number": {
+        name: "issue_number",
+        in: "path",
+        required: true,
+        schema: { type: "integer" },
+      },
+      "per-page": { name: "per_page", in: "query", schema: { type: "integer", default: 30 } },
+      page: { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+    },
+  },
+});
+
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
@@ -128,6 +202,7 @@ createServer(async (req, res) => {
   if (url.pathname === "/specs/petstore.yaml")
     return send(res, 200, PETSTORE, { "Content-Type": "application/yaml" });
   if (url.pathname === "/specs/broken.json") return send(res, 200, "{ not: [valid", {});
+  if (url.pathname === "/specs/github.json") return send(res, 200, GITHUB);
   if (url.pathname === "/files/pixel.png") {
     res.writeHead(200, { "Content-Type": "image/png" });
     return res.end(PNG);
@@ -138,6 +213,7 @@ createServer(async (req, res) => {
     path: url.pathname,
     query: [...url.searchParams],
     authorization: req.headers["authorization"],
+    userAgent: req.headers["user-agent"],
     idempotencyKey: req.headers["idempotency-key"],
     contentType: (req.headers["content-type"] ?? "").split(";")[0] || undefined,
     body: await decode(req, raw),
@@ -162,6 +238,42 @@ createServer(async (req, res) => {
         currency_code: "USD",
       });
     return send(res, 200, { echo: entry });
+  }
+  if (url.pathname.startsWith("/gh/")) {
+    if (req.headers["authorization"] !== `Bearer ${TOKEN}`)
+      return send(res, 401, { message: "Bad credentials", status: "401" });
+    if (req.method !== "GET") return send(res, 201, { echo: entry });
+    const rate = {
+      "X-RateLimit-Limit": "5000",
+      "X-RateLimit-Remaining": "4999",
+      // Shown: the API's own. Left out: boilerplate and a cookie.
+      "X-GitHub-SSO": "required",
+      "Strict-Transport-Security": "max-age=31536000",
+      "Cache-Control": "private, max-age=60",
+      "Set-Cookie": "session=abc; HttpOnly",
+    };
+    const path = url.pathname.slice(3);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    if (path === "/rate_limit")
+      return send(res, 200, { resources: { core: { limit: 5000, remaining: 4999 } } }, rate);
+    if (path === "/repos/example-org/example-repo/issues/42")
+      return send(
+        res,
+        200,
+        { number: 42, state: "closed", state_reason: "completed", closed_by: { login: "octocat" } },
+        rate,
+      );
+    if (path === "/repos/example-org/example-repo/issues/42/timeline")
+      return send(
+        res,
+        200,
+        [
+          { event: "labeled", id: page * 10 + 1 },
+          { event: "closed", id: page * 10 + 2 },
+        ],
+        { ...rate, Link: `<https://api.example.com/timeline?page=${page + 1}>; rel="next"` },
+      );
+    return send(res, 404, { message: "Not Found" });
   }
   if (url.pathname.startsWith("/pets") || url.pathname === "/health") {
     if (url.pathname !== "/health" && url.searchParams.get("api_key") !== TOKEN)

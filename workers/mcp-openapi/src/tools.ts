@@ -35,12 +35,24 @@ export const MAX_OP_TOOLS = 150;
 /** MCP clients refuse longer tool names; the worker's own `openapi_` prefix counts. */
 const MAX_NAME = 64 - "openapi_".length;
 const DESCRIPTION_CHARS = 1200;
+/** Said with every API: what comes back may name people, as commit authors and emails do. */
+export const PERSONAL_DETAILS =
+  "Results can hold personal details, such as names and email addresses: use them only as the " +
+  "task needs and do not repeat them beyond that.";
 
 const fail = (text: string): Result => ({ content: [{ type: "text", text }], isError: true });
 const done = (v: unknown): Result => ({
   content: [{ type: "text", text: JSON.stringify(v, null, 2) }],
 });
 const writes = (op: Pick<Operation, "method">) => op.method !== "GET";
+/** Said when a read-only API is asked for anything but GET. Nothing is sent. */
+const readOnlyRefusal = (api: Api, op: Pick<Operation, "method" | "path">, ix: Index) =>
+  fail(
+    `${op.method} ${op.path} was not sent: ${api.title ?? api.key} is read-only here, so only GET ` +
+      `may run on ${host(ix)}. Nothing was sent.`,
+  );
+/** The spec as a read-only API shows it: GET operations only. */
+const readable = (ix: Index): Index => ({ ...ix, ops: ix.ops.filter((op) => !writes(op)) });
 const host = (ix: Index) => {
   try {
     return new URL(ix.server).host;
@@ -176,6 +188,8 @@ type CallArgs = Given & { find?: string | undefined; fields?: string[] | undefin
 const run = async (r: Ready, found: Resolved, given: CallArgs): Promise<Result> => {
   const { ix, api, credential } = r;
   const { op } = found;
+  // The last word on it, whatever path led here.
+  if (api.readOnly && writes(op)) return readOnlyRefusal(api, op, ix);
   const name = `${op.method} ${op.path}`;
   const checked = checkCall(ix, found, given, api.arrays ? { arrays: api.arrays } : {});
   if (checked.errors.length)
@@ -237,6 +251,7 @@ const run = async (r: Ready, found: Resolved, given: CallArgs): Promise<Result> 
   return done({
     ...(writes(op) ? { sent } : {}),
     status: res.status,
+    ...(res.headers ? { headers: res.headers } : {}),
     ...(notes.length ? { notes } : {}),
     response: shaped.data,
   });
@@ -403,6 +418,8 @@ type RawCall = {
 const doCall = async (r: Ready, args: RawCall, searchName: string): Promise<Result> => {
   if (typeof args.method !== "string" || typeof args.path !== "string")
     return fail(`call needs a method and a path. Find them with ${searchName}.`);
+  if (r.api.readOnly && args.method.toUpperCase() !== "GET")
+    return readOnlyRefusal(r.api, { method: args.method.toUpperCase(), path: args.path }, r.ix);
   const found = resolve(r.ix, args.method, args.path, `Find one with ${searchName}.`);
   if ("problem" in found) return fail(found.problem);
   if (writes(found.op) && args.user_confirmed !== true)
@@ -421,7 +438,10 @@ const doCall = async (r: Ready, args: RawCall, searchName: string): Promise<Resu
 };
 
 /** search + call over one loaded spec, for a spec too big for a tool per operation. */
-export const searchTools = (r: Ready, searchName: string): Tools => ({
+export const searchTools = (r: Ready, searchName: string): Tools =>
+  r.api.readOnly ? readOnlySearchTools(r, searchName) : writableSearchTools(r, searchName);
+
+const writableSearchTools = (r: Ready, searchName: string): Tools => ({
   search: tool({
     description:
       `Search ${r.ix.title}'s operations (${r.ix.ops.length}) by keyword. Returns each match's ` +
@@ -434,12 +454,44 @@ export const searchTools = (r: Ready, searchName: string): Tools => ({
     description:
       `Run one ${r.ix.title} operation on ${host(r.ix)}, by method and path as search gives them. ` +
       "Arguments are checked against the spec before anything is sent. GET runs freely; any " +
-      "other method needs user_confirmed: true, once the user has agreed to this exact request.",
+      "other method needs user_confirmed: true, once the user has agreed to this exact request. " +
+      PERSONAL_DETAILS,
     input: { type: "object", required: ["method", "path"], properties: callProperties },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     run: (args: RawCall) => doCall(r, args, searchName),
   },
 });
+
+/** search + call for a read-only API: only GET operations are listed, and only GET runs. */
+const readOnlySearchTools = (r: Ready, searchName: string): Tools => {
+  const { user_confirmed: _, ...props } = callProperties;
+  const name = r.api.title ?? r.ix.title;
+  return {
+    search: tool({
+      description:
+        `Search ${name}'s read-only operations (${r.ix.ops.length}, all GET) by keyword. Returns ` +
+        "each match's path, parameters and what call needs. An empty query lists them all.",
+      input: searchInput,
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+      run: ({ query, limit }) => doSearch(r.ix, query, limit),
+    }),
+    call: {
+      description:
+        `Run one ${name} GET operation on ${host(r.ix)}, by path as search gives it. Read-only: ` +
+        "any other method is refused before anything is sent. Arguments are checked against the " +
+        "spec first. The result shows the response headers that matter (paging links, rate " +
+        "limit) beside the body. " +
+        PERSONAL_DETAILS,
+      input: {
+        type: "object",
+        required: ["method", "path"],
+        properties: { ...props, method: { type: "string", enum: ["GET"] } },
+      },
+      annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      run: (args: RawCall) => doCall(r, args, searchName),
+    },
+  };
+};
 
 // ─── Generic: the spec named with every call ───────────────────────────────────────────────────
 
@@ -527,7 +579,8 @@ export const genericTools: Tools = {
 export const apiTools = (ready: Ready[], c: Ctx): Tools => {
   const mode = c.params.get("mode");
   const multi = ready.length > 1;
-  const sets = ready.map((r) => {
+  const sets = ready.map((given) => {
+    const r = given.api.readOnly ? { ...given, ix: readable(given.ix) } : given;
     const room = MAX_NAME - (multi ? r.api.key.length + 1 : 0);
     const big = mode === "search" || (mode !== "tools" && r.ix.ops.length > MAX_OP_TOOLS);
     const prefix = multi ? `${r.api.key}_` : "";

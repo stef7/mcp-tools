@@ -5,6 +5,7 @@
  *   ?spec=https://…/openapi.json any spec by URL (JSON or YAML; OpenAPI 3.x or Swagger 2.0)
  *   ?server=https://…            where calls go, instead of the spec's first server
  *   ?arrays=brackets             how array query parameters are written (see ArrayStyle)
+ *   ?readonly                    only GET runs, for every API the connector names
  *
  * Several, comma-separated, give one set of tools each. `?server=` and `?arrays=` apply only
  * when the connector names exactly one API.
@@ -28,6 +29,8 @@ export type Api = {
   title?: string;
   docs?: string;
   instructions?: string;
+  /** Only GET may run: every other method is refused before anything is sent. */
+  readOnly?: boolean;
 };
 
 type Preset = Omit<Api, "key" | "pinned" | "named">;
@@ -107,6 +110,7 @@ export const presets = (env: Env): { presets: Record<string, Preset>; problem?: 
       ...(typeof p["title"] === "string" ? { title: p["title"] } : {}),
       ...(typeof p["docs"] === "string" ? { docs: p["docs"] } : {}),
       ...(typeof p["instructions"] === "string" ? { instructions: p["instructions"] } : {}),
+      ...(p["readOnly"] === true ? { readOnly: true } : {}),
     };
   }
   return { presets: out, ...(problem ? { problem } : {}) };
@@ -149,6 +153,10 @@ export const apisOf = (c: Ctx): { apis: Api[]; problems: string[] } => {
     }
     apis.push({ key: slug(url.hostname), spec: url.href, pinned: false, named: false });
   }
+  // ?readonly (or ?readonly=1, =true) makes every API on the connector GET-only; =0 or =false
+  // does not, and nor can it undo a preset's own readOnly.
+  const ro = c.params.get("readonly");
+  if (ro !== null && !/^(0|false|no)$/i.test(ro.trim())) for (const a of apis) a.readOnly = true;
   // Two specs on one host would otherwise share a prefix.
   const seen = new Map<string, number>();
   for (const a of apis) {

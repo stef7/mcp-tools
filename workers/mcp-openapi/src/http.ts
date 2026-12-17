@@ -7,6 +7,50 @@ import type { BodyKind, Schema } from "../../../core/openapi";
 import { BROWSER_UA as UA } from "../../../core/web";
 
 const RETRIES = 2;
+/**
+ * Response headers left out of every result: transport, caching and browser-security
+ * boilerplate that says nothing about the answer, and cookies, which can be sessions. Everything
+ * else the API sends (paging links, rate limits, deprecation notices, its own x-* headers) is
+ * shown beside the body. `location` is reported on its own, and content-type in `contentType`.
+ */
+const DROPPED = new Set([
+  "set-cookie",
+  "location",
+  "content-type",
+  "content-length",
+  "content-encoding",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "date",
+  "server",
+  "vary",
+  "etag",
+  "last-modified",
+  "cache-control",
+  "expires",
+  "pragma",
+  "age",
+  "via",
+  "alt-svc",
+  "strict-transport-security",
+  "content-security-policy",
+  "x-frame-options",
+  "x-content-type-options",
+  "x-xss-protection",
+  "referrer-policy",
+  "permissions-policy",
+  "report-to",
+  "reporting-endpoints",
+  "nel",
+  "server-timing",
+]);
+const DROPPED_PREFIXES = ["access-control-", "cross-origin-", "cf-"];
+/** Whether a response header is shown with the result. */
+export const kept = (name: string) => {
+  const n = name.toLowerCase();
+  return !DROPPED.has(n) && !DROPPED_PREFIXES.some((p) => n.startsWith(p));
+};
 const MAX_WAIT_S = 10;
 const TIMEOUT_MS = 30_000;
 /** The largest file fetched from a URL to go into a multipart body. */
@@ -20,6 +64,8 @@ export type Sent = {
   retried: number;
   /** Where a redirect pointed, when the API answered with one. */
   location?: string;
+  /** The response headers worth showing (see DROPPED), by lower-case name. */
+  headers?: Record<string, string>;
 };
 export type Failed = { problem: string };
 
@@ -168,6 +214,9 @@ export const send = async (
       data = `(${size} bytes of ${contentType}, not shown)`;
     }
     const location = res.headers.get("location");
+    const shown = Object.fromEntries(
+      [...res.headers].filter(([name]) => kept(name)).map(([k, v]) => [k, scrub.text(v)]),
+    );
     return {
       status: res.status,
       ok: res.ok,
@@ -175,6 +224,7 @@ export const send = async (
       contentType,
       retried: attempt,
       ...(location ? { location: scrub.text(location) } : {}),
+      ...(Object.keys(shown).length ? { headers: shown } : {}),
     };
   }
 };
