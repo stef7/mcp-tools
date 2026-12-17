@@ -12,14 +12,15 @@
  * operations); `?mode=tools` forces a tool each. `?server=` and `?arrays=` adjust one API; see
  * apis.ts. Credentials: X-Auth-Token on the connector, or OPENAPI_KEYS; see auth.ts.
  *
- * GET tools run freely; every other method needs user_confirmed: true.
+ * GET tools run freely; every other method needs user_confirmed: true. With `?readonly`, only
+ * GET operations are offered and every other method is refused.
  */
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, type Ctx } from "../../../core/mcp";
 import { apisOf, loadApi, type Api } from "./apis";
 import { credentialFor } from "./auth";
-import { apiTools, genericTools, MAX_OP_TOOLS, type Ready } from "./tools";
+import { apiTools, genericTools, MAX_OP_TOOLS, PERSONAL_DETAILS, type Ready } from "./tools";
 
 /** Every API the connector names, loaded, with its credential. Throws only what a GET page shows. */
 const readyAll = async (c: Ctx): Promise<{ ready: Ready[]; apis: Api[]; problems: string[] }> => {
@@ -65,7 +66,9 @@ const Worker = mcpWorker({
         "problem" in ix
           ? { spec: `FAILED. ${ix.problem}` }
           : {
-              spec: `${ix.ops.length} operations. ${ix.origin}`,
+              spec: api.readOnly
+                ? `${ix.ops.filter((o) => o.method === "GET").length} GET operations of ${ix.ops.length}; read-only, so nothing else runs. ${ix.origin}`
+                : `${ix.ops.length} operations. ${ix.origin}`,
               server: ix.server + (api.pinned ? " (pinned by the preset)" : ""),
               tools:
                 c.params.get("mode") === "search" ||
@@ -100,9 +103,13 @@ const Worker = mcpWorker({
       ...(apis[0]!.docs ? { websiteUrl: apis[0]!.docs } : {}),
       instructions: [
         `${names} through its OpenAPI description: each tool is one operation, named after it.`,
-        "Tools for GET only read. Every other tool changes data on the API's server and will " +
-          "not run until you pass user_confirmed: true, which you set only once the user has " +
-          "agreed to that exact request. Never guess an ID: list or get it first.",
+        apis.every((a) => a.readOnly)
+          ? "Read-only: only GET operations are offered, and any other method is refused. " +
+            "Never guess an ID: list or get it first."
+          : "Tools for GET only read. Every other tool changes data on the API's server and will " +
+            "not run until you pass user_confirmed: true, which you set only once the user has " +
+            "agreed to that exact request. Never guess an ID: list or get it first.",
+        PERSONAL_DETAILS,
         ...apis.map((a) => a.instructions ?? ""),
       ]
         .filter(Boolean)

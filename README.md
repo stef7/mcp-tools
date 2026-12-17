@@ -624,12 +624,20 @@ before anything is sent.
 | `…&mode=search`                                     | `search` + `call` instead of a tool each     |
 | `…&server=https://…`                                | calls go there instead of the spec's server  |
 | `…&arrays=brackets` (`repeat`, `comma`)             | how array query parameters are written       |
+| `…&readonly`                                        | only `GET` operations, and nothing else runs |
 
 A spec of more than 150 operations gets `search` and `call` by default rather than flooding the
 client; `&mode=tools` overrides that. Specs are cached for ten minutes per isolate.
 
 What may be sent: tools for `GET` run freely; every other tool changes data on the API's server
-and refuses to run without `user_confirmed: true`, and its result restates what was sent. A
+and refuses to run without `user_confirmed: true`, and its result restates what was sent. With
+`&readonly` (or `"readOnly": true` in a preset, which the connector cannot undo) only `GET`
+operations are offered, and any other method is refused before anything is sent, confirmed or
+not. Each result shows the response headers beside the body, such as paging links, rate
+limits and deprecation notices, leaving out transport, caching and browser-security boilerplate
+and `set-cookie` (the list is `DROPPED` in `src/http.ts`), and the tool
+descriptions ask the agent not to repeat personal details, such as names and email addresses,
+beyond what the task needs. A
 redirect is reported, never followed, so a key cannot be carried to another host, and the key
 is scrubbed from anything an API echoes back. A file field in a multipart body takes a URL (or a
 `data:` URI), which the worker fetches and uploads.
@@ -667,6 +675,30 @@ reads although its spec does not say so. Objects in a string-list query paramete
 
 Every create, update, activate, pause and archive is a `POST` and needs `user_confirmed`. Money is
 in micros (1,000,000 is one unit of the account's currency).
+
+### GitHub, read-only
+
+GitHub publishes its REST API as an OpenAPI document, so no preset is needed: name the spec in
+the URL and add `readonly`. Cloud agent sessions reach only the repositories attached to them,
+and GitHub's anonymous limit (60 requests an hour) is shared with everyone on Cloudflare's
+address, so it is often used up already. With a token it is 5,000 an hour, counted against you
+alone.
+
+1. Make a fine-grained token at
+   [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new)
+   with **Repository access: Public repositories** and no permissions. Every fine-grained token
+   can read all public repositories; this one can do nothing else.
+2. Add a connector in Claude with the URL
+   `https://mcp-openapi.<your subdomain>.workers.dev/https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json?readonly`
+   and the token in `X-Auth-Token`.
+3. Check it: `openapi_call` with `GET /rate_limit` shows a core limit of 5,000 (60 means the
+   token did not arrive).
+
+GitHub's spec declares no security scheme, so the token travels as `Authorization: Bearer`,
+which GitHub accepts, and only to the spec's server, `https://api.github.com`. Its 1,307
+operations get `search` and `call`; with `readonly` the 675 `GET` ones are all that is listed.
+Lists take `per_page` (up to 100) and `page`; follow `headers.link` for the next page. The
+spec is some 14 MB, fetched and parsed once per isolate and kept for ten minutes.
 
 ## Nextcloud calendars
 
