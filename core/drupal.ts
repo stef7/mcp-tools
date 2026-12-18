@@ -16,14 +16,10 @@
  * (`OffsetPage::SIZE_MAX`), returns no total unless a resource turns counting on, and is
  * read-only by default; REST answers 406 when the route exists but that format is not enabled.
  */
-import { BROWSER_UA, stripHtml } from "./web";
+import { plainFetch, type Fetcher } from "./net";
+import { stripHtml } from "./web";
 
-/** Anything that fetches like `fetch`, so a worker can route requests through a proxy. */
-export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
-
-/** Cloudflare's own fetch, with the same browser User-Agent as mcp-fetch and the other workers. */
-export const plainFetch: Fetcher = (url, init) =>
-  fetch(url, { ...init, headers: { "User-Agent": BROWSER_UA, ...init?.headers } });
+export { plainFetch, type Fetcher };
 
 /** JSON:API never returns more than this many items a page. */
 export const JSONAPI_PAGE_MAX = 50;
