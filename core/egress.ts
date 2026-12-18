@@ -165,7 +165,7 @@ export const EGRESS_BUDGET_MS = 55_000;
  * answers in a second or two; one that is stalling it is better left to the routes after it.
  * Only the wait for headers is timed, so a large file that has started arriving is not cut off.
  */
-const PLAIN_TIMEOUT_MS = 8_000;
+const PLAIN_TIMEOUT_MS = 4_000;
 /** Plain is still worth a short try as the fallback when the routes before it used the budget. */
 const PLAIN_FLOOR_MS = 2_000;
 
@@ -347,10 +347,10 @@ const isRead = (method?: string) => {
 };
 
 /**
- * At most 25 seconds a try, and never more than is left of the budget: long enough for most
+ * At most 12 seconds a try, and never more than is left of the budget: long enough for most
  * challenges, short enough that a stall leaves the routes after it time to answer.
  */
-const UNBLOCKER_TIMEOUT_MS = 25_000;
+const UNBLOCKER_TIMEOUT_MS = 12_000;
 /** Below this, a try (or the second try) is not started: it would only time out. */
 const UNBLOCKER_MIN_MS = 3_000;
 
