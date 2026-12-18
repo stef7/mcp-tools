@@ -8,7 +8,9 @@
   "observability": { "enabled": true },
   "services": [
     { "binding": "FETCH", "service": "mcp-fetch" },
+    { "binding": "ARCHIVES", "service": "mcp-archives" },
     { "binding": "WP", "service": "mcp-wp" },
-    { "binding": "DRUPAL", "service": "mcp-drupal" }
+    { "binding": "DRUPAL", "service": "mcp-drupal" },
+    { "binding": "OPENAPI", "service": "mcp-openapi" }
   ]
 }
