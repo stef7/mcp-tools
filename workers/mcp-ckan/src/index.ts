@@ -1,10 +1,10 @@
 /**
- * mcp-data-gov-au — a thin proxy over the data.gov.au CKAN Action API.
+ * mcp-ckan — a thin proxy over the data.gov.au CKAN Action API.
  *
- *   data_gov_au_datastore_sql      raw read-only SELECT against a datastore resource
- *   data_gov_au_datastore_search   the structured equivalent: q, filters, sort, paging
- *   data_gov_au_datastore_fields   a resource's columns and types — run this before SQL
- *   data_gov_au_package_search     find datasets and read off their resource IDs
+ *   ckan_datastore_sql      raw read-only SELECT against a datastore resource
+ *   ckan_datastore_search   the structured equivalent: q, filters, sort, paging
+ *   ckan_datastore_fields   a resource's columns and types — run this before SQL
+ *   ckan_package_search     find datasets and read off their resource IDs
  *
  * No credentials for public resources. CKAN_API_TOKEN and CKAN_BASE are optional; see
  * secrets.d.ts.

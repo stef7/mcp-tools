@@ -8,7 +8,7 @@ interface __BaseEnv_Env {
 	UN_DOCS: Fetcher /* mcp-un-docs */;
 	ABC_SEARCH: Fetcher /* mcp-abc-search */;
 	ABC_OMBUDSMAN: Fetcher /* mcp-abc-ombudsman */;
-	DATA_GOV_AU: Fetcher /* mcp-data-gov-au */;
+	CKAN: Fetcher /* mcp-ckan */;
 	GHOST: Fetcher /* mcp-ghost */;
 	APIFY: Fetcher /* mcp-apify */;
 	HAPPYHOUSESITTERS: Fetcher /* mcp-happyhousesitters */;

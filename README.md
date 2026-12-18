@@ -24,7 +24,7 @@ workers/mcp-archives/        the Wayback Machine: TimeMap, CDX, Save Page Now
 workers/mcp-un-docs/         UNISPAL, the UN Digital Library, ODS symbols, RightDocs
 workers/mcp-abc-search/      ABC's Algolia index, transcripts included
 workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
-workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
+workers/mcp-ckan/            data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications
 workers/mcp-drupal/          any Drupal site, by whichever route it leaves open
 workers/mcpify/              any site of a known kind: detects it and serves the tools of the worker that reads it. Own door; detect_site in the toolkit

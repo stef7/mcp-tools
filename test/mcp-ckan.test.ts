@@ -1,11 +1,11 @@
 /**
- * mcp-data-gov-au. CKAN is not called; what is pinned down here is the row-echo cap, the
+ * mcp-ckan. CKAN is not called; what is pinned down here is the row-echo cap, the
  * dataset listing, and the tool list.
  */
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import Worker from "../workers/mcp-data-gov-au/src/index";
-import { describeDatasets, echoRecords, fieldLine } from "../workers/mcp-data-gov-au/src/ckan";
+import Worker from "../workers/mcp-ckan/src/index";
+import { describeDatasets, echoRecords, fieldLine } from "../workers/mcp-ckan/src/ckan";
 
 type Spec = { name: string; description: string; annotations: Record<string, boolean> };
 
@@ -15,16 +15,16 @@ describe("the tool list", () => {
   it("carries the worker's prefix and reads only", async () => {
     const specs = await tools();
     expect(specs.map((t) => t.name)).toEqual([
-      "data_gov_au_datastore_sql",
-      "data_gov_au_datastore_search",
-      "data_gov_au_datastore_fields",
-      "data_gov_au_package_search",
+      "ckan_datastore_sql",
+      "ckan_datastore_search",
+      "ckan_datastore_fields",
+      "ckan_package_search",
     ]);
     expect(specs.every((t) => t.annotations.readOnlyHint)).toBe(true);
   });
 
   it("shows the ACNC resource ID in the SQL example, so it can be copied", async () => {
-    const sql = (await tools()).find((t) => t.name === "data_gov_au_datastore_sql");
+    const sql = (await tools()).find((t) => t.name === "ckan_datastore_sql");
     expect(sql!.description).toContain('"8fb32972-24e9-4c95-885e-7140be51be8a"');
   });
 });
