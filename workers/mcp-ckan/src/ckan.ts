@@ -1,12 +1,17 @@
 /**
- * The CKAN Action API behind data.gov.au, and the formatting of what it returns.
+ * The CKAN Action API of one portal, and the formatting of what it returns. The portal is the
+ * one a connector names with ?ckan=, else CKAN_BASE, else data.gov.au: one code path for all.
  *
- * Everything is a POST to /api/action/<action> with a JSON body, and every answer is wrapped
- * in `{success, result}` — including the failures, which come back as HTTP 200 with
- * success: false, so the status code alone tells you nothing.
+ * Every action is a GET with its parameters in the query string, objects as JSON, as CKAN
+ * reads them, through mcp-fetch's egress. The token is for the default portal alone, and goes
+ * to it directly, never through a proxy. Every answer is wrapped in `{success, result}`,
+ * including the failures, which come back as HTTP 200 with success: false, so the status code
+ * alone tells you nothing.
  */
-import { BROWSER_UA as UA } from "../../../core/web";
-const DEFAULT_BASE = "https://data.gov.au/data";
+import { actionUrl, ckanRoot } from "../../../core/ckan";
+import { egressFetcher, plainFetch } from "../../../core/net";
+import type { Ctx } from "../../../core/mcp";
+
 /** The ACNC main register: https://data.gov.au/data/dataset/acnc-register */
 export const ACNC = "8fb32972-24e9-4c95-885e-7140be51be8a";
 
@@ -26,19 +31,20 @@ export type Dataset = {
   resources?: { id?: string; name?: string; format?: string; datastore_active?: boolean }[];
 };
 
-export const ckan = async (env: Env, action: string, payload: object): Promise<Result> => {
-  const base = (env.CKAN_BASE || DEFAULT_BASE).replace(/\/+$/, "");
-  const token = env.CKAN_API_TOKEN || env.DATA_GOV_AU_TOKEN;
-  const res = await fetch(`${base}/api/action/${action}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json",
-      "user-agent": UA,
-      ...(token ? { authorization: token } : {}),
-    },
-    body: JSON.stringify(payload),
-  });
+/** One action, on the portal this request names with ?ckan=, or on the default one. */
+export const ckan = async (
+  { env, params }: Ctx,
+  action: string,
+  payload: object,
+): Promise<Result> => {
+  const portal = params.get("ckan");
+  const get = egressFetcher(env.FETCH);
+  const root = portal ? await ckanRoot(portal, get) : env.CKAN_BASE || "https://data.gov.au/data";
+  const token = portal ? undefined : env.CKAN_API_TOKEN || env.DATA_GOV_AU_TOKEN;
+  const res = await (token ? plainFetch : get)(
+    actionUrl(root, action, payload as Record<string, unknown>),
+    { headers: { accept: "application/json", ...(token ? { authorization: token } : {}) } },
+  );
   const raw = await res.text();
   let data: { success?: boolean; result?: Result; error?: unknown };
   try {

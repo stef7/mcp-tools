@@ -7,6 +7,7 @@ interface __BaseEnv_Env {
 	DRUPAL: Fetcher /* mcp-drupal */;
 	ARCHIVES: Fetcher /* mcp-archives */;
 	OPENAPI: Fetcher /* mcp-openapi */;
+	CKAN: Fetcher /* mcp-ckan */;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

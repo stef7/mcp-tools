@@ -11,6 +11,7 @@
     { "binding": "ARCHIVES", "service": "mcp-archives" },
     { "binding": "WP", "service": "mcp-wp" },
     { "binding": "DRUPAL", "service": "mcp-drupal" },
-    { "binding": "OPENAPI", "service": "mcp-openapi" }
+    { "binding": "OPENAPI", "service": "mcp-openapi" },
+    { "binding": "CKAN", "service": "mcp-ckan" }
   ]
 }

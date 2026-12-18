@@ -31,6 +31,7 @@ const MOCKS = [
   { name: "todoist", script: "scripts/mock-todoist.mjs", port: 8793, ready: "/__mock/requests" },
   { name: "openapi", script: "scripts/mock-openapi.mjs", port: 8792, ready: "/__mock/requests" },
   { name: "drupal", script: "scripts/mock-drupal.mjs", port: 8791, ready: "/__mock/ready" },
+  { name: "ckan", script: "scripts/mock-ckan.mjs", port: 8790, ready: "/__mock/requests" },
 ] as const;
 
 /** The one login the fake Nextcloud accepts: what a connector would send in X-Auth-Token. */
@@ -112,6 +113,7 @@ export default async function setup(project: TestProject) {
   project.provide("openapiBase", `http://localhost:${MOCKS[7].port}`);
   project.provide("openapiToken", OPENAPI_TOKEN);
   project.provide("drupalBase", `http://localhost:${MOCKS[8].port}`);
+  project.provide("ckanBase", `http://localhost:${MOCKS[9].port}`);
   // The sandbox has no file system, so certificates come in as text.
   const fixtures = new URL("./fixtures/", import.meta.url);
   const read = (name: string) => readFileSync(new URL(name, fixtures), "utf8");
@@ -142,6 +144,7 @@ declare module "vitest" {
     openapiBase: string;
     openapiToken: string;
     drupalBase: string;
+    ckanBase: string;
     mockCa: string;
     apifyLeaves: string[];
   }

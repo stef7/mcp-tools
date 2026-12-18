@@ -1,5 +1,10 @@
 /**
- * mcp-ckan — a thin proxy over the data.gov.au CKAN Action API.
+ * mcp-ckan — a thin proxy over the CKAN Action API: data.gov.au's, or any CKAN portal's.
+ *
+ *   POST /                                  data.gov.au (or CKAN_BASE)
+ *   POST /?ckan=https://data.example.org    any CKAN portal: its catalogue root, or an address
+ *                                           whose front page links into the catalogue
+ *   POST /https://data.example.org          the same, with the portal in the path
  *
  *   ckan_datastore_sql      raw read-only SELECT against a datastore resource
  *   ckan_datastore_search   the structured equivalent: q, filters, sort, paging
@@ -11,26 +16,41 @@
  */
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
-import { mcpWorker, tool } from "../../../core/mcp";
+import { mcpWorker, siteFromPath, tool, type Ctx } from "../../../core/mcp";
 import { ACNC, ckan, describeDatasets, echoRecords, fieldLine } from "./ckan";
 
 const RESOURCE_ID = {
   type: "string",
-  description: `Datastore resource UUID. Defaults to the ACNC main register, ${ACNC}.`,
+  description:
+    "Datastore resource UUID. On data.gov.au it defaults to the ACNC main register, " +
+    `${ACNC}; on another portal it is required.`,
 } as const;
+
+/** The portal named per request, if any. */
+const portal = (c: Ctx) => c.params.get("ckan");
+
+/** The resource asked for, or data.gov.au's ACNC register, which no other portal has. */
+const resourceOf = (id: string | undefined, c: Ctx) => {
+  if (id) return id;
+  if (portal(c))
+    throw new Error("resource_id is required on this portal: find one with package_search.");
+  return ACNC;
+};
 const MAX_ROWS = {
   type: "integer",
   default: 200,
   description: "Max records echoed back. The query itself still runs in full.",
 } as const;
 
-export default mcpWorker({
+const DataGovAu = mcpWorker({
   ...cfg,
+  // FETCH is the egress for portals named per request, not a source of tools here.
+  services: [],
   version,
-  info: () => ({
-    title: "data.gov.au",
-    description: "Query Australian government open data through CKAN.",
-    websiteUrl: "https://data.gov.au/data",
+  info: (c) => ({
+    title: portal(c) ?? "data.gov.au",
+    description: "Query open data through CKAN: data.gov.au, or the portal named with ?ckan=.",
+    websiteUrl: portal(c) ?? "https://data.gov.au/data",
     instructions:
       "Column IDs are case-sensitive: run datastore_fields before writing SQL. Resource IDs " +
       "contain hyphens and must be double-quoted in a FROM clause.",
@@ -58,8 +78,8 @@ export default mcpWorker({
           max_rows: MAX_ROWS,
         },
       },
-      async run({ sql, max_rows = 200 }, { env }) {
-        const r = await ckan(env, "datastore_search_sql", { sql });
+      async run({ sql, max_rows = 200 }, c) {
+        const r = await ckan(c, "datastore_search_sql", { sql });
         const records = r.records ?? [];
         const capped = r.records_truncated
           ? "  (records_truncated — the server's row cap was hit; add LIMIT/OFFSET)"
@@ -93,11 +113,11 @@ export default mcpWorker({
           max_rows: MAX_ROWS,
         },
       },
-      async run({ resource_id, max_rows = 200, limit = 100, offset = 0, ...rest }, { env }) {
-        const id = resource_id ?? ACNC;
+      async run({ resource_id, max_rows = 200, limit = 100, offset = 0, ...rest }, c) {
+        const id = resourceOf(resource_id, c);
         const payload: Record<string, unknown> = { resource_id: id, limit, offset };
         for (const [k, v] of Object.entries(rest)) if (v !== undefined) payload[k] = v;
-        const r = await ckan(env, "datastore_search", payload);
+        const r = await ckan(c, "datastore_search", payload);
         const records = r.records ?? [];
         return (
           `resource ${id}\n` +
@@ -114,9 +134,9 @@ export default mcpWorker({
         "List a resource's columns and their Postgres types. Run it before writing SQL: " +
         "column IDs are case-sensitive and have to match exactly.",
       input: { type: "object", properties: { resource_id: RESOURCE_ID } },
-      async run({ resource_id }, { env }) {
-        const id = resource_id ?? ACNC;
-        const r = await ckan(env, "datastore_search", { resource_id: id, limit: 0 });
+      async run({ resource_id }, c) {
+        const id = resourceOf(resource_id, c);
+        const r = await ckan(c, "datastore_search", { resource_id: id, limit: 0 });
         const fields = r.fields ?? [];
         const body = fields.map((f) => `  ${f.id}  (${f.type})`).join("\n");
         return `${fields.length} field(s) in ${id}:\n${body}\n\nTotal rows in resource: ${r.total}`;
@@ -125,7 +145,7 @@ export default mcpWorker({
 
     package_search: tool({
       description:
-        "Find datasets on data.gov.au by keyword and read off their resource IDs, marking " +
+        "Find datasets by keyword and read off their resource IDs, marking " +
         "which are datastore_active and so queryable. Try q: 'ACNC charities', " +
         "'ASIC companies'.",
       input: {
@@ -136,9 +156,16 @@ export default mcpWorker({
           start: { type: "integer", default: 0, description: "Offset for paging." },
         },
       },
-      async run({ q = "", rows = 10, start = 0 }, { env }) {
-        return describeDatasets(await ckan(env, "package_search", { q, rows, start }), q, start);
+      async run({ q = "", rows = 10, start = 0 }, c) {
+        return describeDatasets(await ckan(c, "package_search", { q, rows, start }), q, start);
       },
     }),
   },
 });
+
+/** A portal named in the path (`/https://data.example.org`) becomes `?ckan=`. */
+export default class extends DataGovAu {
+  override fetch(request: Request): Promise<Response> {
+    return super.fetch(siteFromPath(request, "ckan") ?? request);
+  }
+}
