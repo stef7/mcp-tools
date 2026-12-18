@@ -47,4 +47,10 @@ describe("egress with maxAge", () => {
     await (await fetcher().egress(url, { via: ["plain"] })).text();
     expect(await hits(new URL(url).searchParams.get("tag")!)).toBe(2);
   });
+
+  it("remembers a URL no route could reach, so the next call fails at once", async () => {
+    const url = `http://localhost:1/never-${Date.now()}`;
+    await expect(fetcher().egress(url, { via: ["plain"], maxAge: 60 })).rejects.toThrow();
+    await expect(fetcher().egress(url, { via: ["plain"], maxAge: 60 })).rejects.toThrow(/cached/);
+  });
 });

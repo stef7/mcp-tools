@@ -665,7 +665,9 @@ const KEPT_HEADERS = new Set([
 ]);
 /** KV takes up to 25 MiB; discovery's pages and indexes are far smaller. */
 const MAX_CACHED_BYTES = 5 * 1024 * 1024;
-type Stored = { at: number; status: number; headers: [string, string][] };
+/** How long a URL that no route could reach is taken as unreachable, in seconds. */
+const FAILURE_MAX_AGE = 3600;
+type Stored = { at: number; status: number; headers: [string, string][]; error?: string };
 /** The same URL asked for as JSON and as HTML is two answers, so Accept is part of the key. */
 const egressKey = async (url: string, headers: Record<string, string> = {}) => {
   const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1] ?? "";
@@ -708,6 +710,7 @@ export default class extends Tools {
     if (key) {
       const hit = await this.env.CACHE.getWithMetadata<Stored>(key, "arrayBuffer");
       if (hit.value && hit.metadata && Date.now() - hit.metadata.at <= opts.maxAge! * 1000) {
+        if (hit.metadata.error) throw new Error(`${hit.metadata.error} (cached)`);
         const out = new Response(hit.value, {
           status: hit.metadata.status,
           headers: hit.metadata.headers,
@@ -716,7 +719,17 @@ export default class extends Tools {
         return out;
       }
     }
-    const { response, via, skipped } = await egress(this.env, url, opts);
+    const got = await egress(this.env, url, opts).catch(async (e: Error) => {
+      // A site that never answers a path (a firewall that drops it, say) would cost the whole
+      // budget on every visit, so that is remembered too, for at most an hour.
+      if (key)
+        await this.env.CACHE.put(key, "", {
+          expirationTtl: Math.max(60, Math.min(opts.maxAge!, FAILURE_MAX_AGE)),
+          metadata: { at: Date.now(), status: 0, headers: [], error: e.message.slice(0, 300) },
+        });
+      throw e;
+    });
+    const { response, via, skipped } = got;
     let out = new Response(response.body, response);
     if (key && PUBLIC_ROUTES.has(via) && !BLOCKED_STATUS.has(response.status)) {
       const body = await out.arrayBuffer();
