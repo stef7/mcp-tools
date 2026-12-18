@@ -241,6 +241,16 @@ at most 8 seconds for the site to start answering; each route after it waits onl
 left; and shelvick is skipped, saying so, when less than 15 seconds would be left for its own
 budget once its run has started. `tunnel` and `browser` keep their own timeouts.
 
+Each route tried is timed into the Workers Analytics Engine dataset `egress_timings` (binding
+`TIMINGS` on mcp-fetch): route, outcome (`answered`, `blocked`, `no answer`), host and status as
+blobs 1–4, milliseconds as double 1. Ask its SQL API how long answers take before changing a wait:
+
+```sql
+SELECT blob1 AS route, quantileExactWeighted(0.95)(double1, _sample_interval) AS p95_ms
+FROM egress_timings WHERE blob2 = 'answered' AND timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY route
+```
+
 **epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
 Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
 It is asked without a browser ($0.00039 a page), and again with one ($0.00079) only when that
