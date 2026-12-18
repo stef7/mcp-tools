@@ -245,6 +245,16 @@ A URL that no route got any answer from is remembered for an hour, so asking aga
 instead of waiting out the budget a second time. `fetch_url` remembers it per URL and route list
 (silence to `plain` does not stop a try through the Unblocker), and `force: true` asks again now.
 
+Each route tried is timed into the Workers Analytics Engine dataset `egress_timings` (binding
+`TIMINGS` on mcp-fetch): route, outcome (`answered`, `blocked`, `no answer`), host and status as
+blobs 1–4, milliseconds as double 1. Ask its SQL API how long answers take before changing a wait:
+
+```sql
+SELECT blob1 AS route, quantileExactWeighted(0.95)(double1, _sample_interval) AS p95_ms
+FROM egress_timings WHERE blob2 = 'answered' AND timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY route
+```
+
 **epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
 Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
 It is asked without a browser ($0.00039 a page), and again with one ($0.00079) only when that

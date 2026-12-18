@@ -812,3 +812,39 @@ describe("blockedBy", () => {
     for (const status of [404, 401, 500]) expect(blockedBy(page("", status))).toBeUndefined();
   });
 });
+
+describe("timings", () => {
+  const recorder = () => {
+    const points: { blobs?: string[]; doubles?: number[]; indexes?: string[] }[] = [];
+    return {
+      points,
+      TIMINGS: { writeDataPoint: (p: (typeof points)[number]) => void points.push(p) },
+    };
+  };
+
+  it("records one point for the route that answered: route, outcome, host, status, ms", async () => {
+    const r = recorder();
+    await egress({ TIMINGS: r.TIMINGS }, URL_, { fetch: site().get });
+    expect(r.points).toHaveLength(1);
+    const [p] = r.points;
+    expect(p.blobs).toEqual(["plain", "answered", "example.org", "200"]);
+    expect(p.indexes).toEqual(["example.org"]);
+    expect(p.doubles?.[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it("records a blocked answer as blocked", async () => {
+    const r = recorder();
+    await egress({ TIMINGS: r.TIMINGS }, URL_, { fetch: siteSays(403).get });
+    expect(r.points[0].blobs).toEqual(["plain", "blocked", "example.org", "403"]);
+  });
+
+  it("does not lose the page when the dataset throws", async () => {
+    const TIMINGS = {
+      writeDataPoint() {
+        throw new Error("metrics down");
+      },
+    };
+    const got = await egress({ TIMINGS }, URL_, { fetch: site().get });
+    expect(got.response.status).toBe(200);
+  });
+});

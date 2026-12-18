@@ -3,6 +3,7 @@
 // Runtime types generated with workerd@1.20260926.1 2026-09-01
 interface __BaseEnv_Env {
 	CACHE: KVNamespace;
+	TIMINGS: AnalyticsEngineDataset;
 	DB: D1Database;
 	TUNNEL: Fetcher;
 	AI: Ai;
