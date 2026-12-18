@@ -13,7 +13,7 @@
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, siteFromPath, type Ctx, type Tools } from "../../../core/mcp";
-import { egressFetcher } from "../../../core/net";
+import { DISCOVERY_MAX_AGE, egressFetcher, READER_VIA } from "../../../core/net";
 import { discover } from "./site";
 import { genericTools, siteTools } from "./tools";
 
@@ -26,6 +26,8 @@ const listingsOf = (c: Ctx) =>
 
 /** Every request goes through mcp-fetch's egress: plain first, the Unblocker when refused. */
 const netFor = (env: Env) => egressFetcher(env.FETCH);
+/** For discovery alone: its fetches may come from mcp-fetch's shared cache. */
+const findFor = (env: Env) => egressFetcher(env.FETCH, READER_VIA, DISCOVERY_MAX_AGE);
 
 const Drupal = mcpWorker({
   ...cfg,
@@ -47,8 +49,8 @@ const Drupal = mcpWorker({
   async tools(c): Promise<Tools> {
     const site = c.params.get("site");
     const get = netFor(c.env);
-    if (!site) return genericTools(get);
-    return siteTools(await discover(site, listingsOf(c), get));
+    if (!site) return genericTools(get, findFor(c.env));
+    return siteTools(await discover(site, listingsOf(c), get, findFor(c.env)));
   },
 });
 

@@ -647,10 +647,39 @@ const Tools = mcpWorker({
   }),
 });
 
+// ─── Egress cache, for the workers that bind this one ─────────────────────────────────────────
+/** Routes whose answers anyone could get, so a copy is safe to share. */
+const PUBLIC_ROUTES = new Set(["plain", "fallback", "unblocker-proxy", "shelvick", "epctex"]);
+/** A refusal is not the site's answer: the next call should try again. */
+const BLOCKED_STATUS = new Set([403, 429, 451, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
+/** The headers discovery reads (CMS fingerprints, API links); the rest are not kept. */
+const KEPT_HEADERS = new Set([
+  "content-type",
+  "link",
+  "location",
+  "x-generator",
+  "x-drupal-cache",
+  "x-drupal-dynamic-cache",
+  "x-ghost-cache-status",
+  "x-powered-by",
+]);
+/** KV takes up to 25 MiB; discovery's pages and indexes are far smaller. */
+const MAX_CACHED_BYTES = 5 * 1024 * 1024;
+type Stored = { at: number; status: number; headers: [string, string][] };
+/** The same URL asked for as JSON and as HTML is two answers, so Accept is part of the key. */
+const egressKey = async (url: string, headers: Record<string, string> = {}) => {
+  const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1] ?? "";
+  const plain = `egress:${url}|${accept}`;
+  if (plain.length <= 480) return plain;
+  // KV keys stop at 512 bytes: a longer one is named by its hash, so two never share a key.
+  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain));
+  return `egress:#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+
 /**
  * The same routes for any worker that binds this one — `{ "binding": "FETCH", "service":
  * "mcp-fetch" }` — and calls `await env.FETCH.egress(url, { via: ["tunnel", "smart"] })`. It
- * gets the site's Response back, uncached and untouched, with `x-egress-via` saying which route
+ * gets the site's Response back, untouched and, unless it passes `maxAge`, uncached, with `x-egress-via` saying which route
  * served it (`fallback` for Cloudflare's own fetch) and `x-egress-skipped` why the ones before it
  * did not. The tunnel, the proxy password
  * and the cost of both stay here.
@@ -666,10 +695,40 @@ export default class extends Tools {
       body?: string;
       /** A non-GET request that is safe to repeat, so the smart route may try it twice. */
       idempotent?: boolean;
+      /**
+       * Seconds a GET's answer may be served from KV instead of the site. Unset, nothing is
+       * cached. Only answers from the public routes are kept, never the tunnel's or the
+       * browser's, which can carry the owner's sign-ins.
+       */
+      maxAge?: number;
     } = {},
   ) {
+    const method = (opts.method ?? "GET").toUpperCase();
+    const key = opts.maxAge && method === "GET" ? await egressKey(url, opts.headers) : null;
+    if (key) {
+      const hit = await this.env.CACHE.getWithMetadata<Stored>(key, "arrayBuffer");
+      if (hit.value && hit.metadata && Date.now() - hit.metadata.at <= opts.maxAge! * 1000) {
+        const out = new Response(hit.value, {
+          status: hit.metadata.status,
+          headers: hit.metadata.headers,
+        });
+        out.headers.set("x-egress-via", "cache");
+        return out;
+      }
+    }
     const { response, via, skipped } = await egress(this.env, url, opts);
-    const out = new Response(response.body, response);
+    let out = new Response(response.body, response);
+    if (key && PUBLIC_ROUTES.has(via) && !BLOCKED_STATUS.has(response.status)) {
+      const body = await out.arrayBuffer();
+      const headers: [string, string][] = [];
+      out.headers.forEach((v, k) => KEPT_HEADERS.has(k) && headers.push([k, v.slice(0, 300)]));
+      if (body.byteLength <= MAX_CACHED_BYTES)
+        await this.env.CACHE.put(key, body, {
+          expirationTtl: Math.max(60, opts.maxAge!),
+          metadata: { at: Date.now(), status: response.status, headers } satisfies Stored,
+        });
+      out = new Response(body, out);
+    }
     out.headers.set("x-egress-via", via);
     if (skipped.length) out.headers.set("x-egress-skipped", skipped.join("; "));
     return out;

@@ -87,8 +87,8 @@ const asStrings = (v: unknown) => (Array.isArray(v) ? v.map(String) : undefined)
 // ─── Generic mode ──────────────────────────────────────────────────────────────────────────────
 
 /** The fixed set, fetching with `get` (plain first, mcp-fetch's routes when refused). */
-export const genericTools = (get: Fetcher): Tools => {
-  const at = (site: string, listings?: string[]) => discover(site, listings ?? [], get);
+export const genericTools = (get: Fetcher, find: Fetcher = get): Tools => {
+  const at = (site: string, listings?: string[]) => discover(site, listings ?? [], get, find);
   return {
     discover_site: tool({
       description:

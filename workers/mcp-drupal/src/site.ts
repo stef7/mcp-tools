@@ -48,13 +48,22 @@ const memo = async <T>(key: string, load: () => Promise<T>): Promise<T> => {
 /** At most this many bundles get a sample read, so a site with dozens stays quick to list. */
 const SAMPLED_BUNDLES = 25;
 
+/**
+ * What the site offers, found with `find` (which may answer from mcp-fetch's shared cache), and
+ * read afterwards with `get` (which does not, so searches and pages stay current).
+ */
 export const discover = async (
   raw: string,
   listingPages: string[],
   get: Fetcher,
+  find: Fetcher = get,
 ): Promise<Site> => ({
   ...(await memo<Found>(`site:${siteBase(raw)}|${listingPages.join(",")}`, async () => {
-    const site = await discoverDrupal(raw, { listingPages, get, findListings: LISTING_CHECKS });
+    const site = await discoverDrupal(raw, {
+      listingPages,
+      get: find,
+      findListings: LISTING_CHECKS,
+    });
     const bundleFields: Record<string, string[]> = {};
     if (site.jsonapi) {
       const nodes = Object.entries(site.jsonapi.resources)
@@ -62,7 +71,7 @@ export const discover = async (
         .slice(0, SAMPLED_BUNDLES);
       await Promise.all(
         nodes.map(async ([name, href]) => {
-          const f = await sampleFields(href, get);
+          const f = await sampleFields(href, find);
           bundleFields[name] = [...f.attributes, ...f.relationships];
         }),
       );

@@ -17,6 +17,7 @@ type FetchRpc = {
       headers?: Record<string, string>;
       via?: string[];
       idempotent?: boolean;
+      maxAge?: number;
     },
   ): Promise<Response>;
 };
@@ -29,13 +30,20 @@ type FetchRpc = {
  */
 export const READER_VIA = ["plain", "unblocker-proxy"];
 
+/** How long discovery may reuse what it fetched: as long as the workers keep what it found. */
+export const DISCOVERY_MAX_AGE = 6 * 3600;
+
 /** Cloudflare's own fetch, with the shared browser User-Agent. */
 export const plainFetch: Fetcher = (url, init) =>
   fetch(url, { ...init, headers: { "User-Agent": BROWSER_UA, ...init?.headers } });
 
-/** Every request through egress when `binding` (mcp-fetch) is there; otherwise plain. */
+/**
+ * Every request through egress when `binding` (mcp-fetch) is there; otherwise plain. With
+ * `maxAge` (seconds), a GET's answer may come from mcp-fetch's KV cache, shared by every worker
+ * and instance, so discovery that has run once in the last `maxAge` costs no requests to the site.
+ */
 export const egressFetcher =
-  (binding: unknown, via: string[] = READER_VIA): Fetcher =>
+  (binding: unknown, via: string[] = READER_VIA, maxAge?: number): Fetcher =>
   (url, init) => {
     if (!binding) return plainFetch(url, init);
     const headers: Record<string, string> = { "User-Agent": BROWSER_UA };
@@ -45,5 +53,6 @@ export const egressFetcher =
       headers,
       via,
       idempotent: true,
+      ...(maxAge && { maxAge }),
     });
   };
