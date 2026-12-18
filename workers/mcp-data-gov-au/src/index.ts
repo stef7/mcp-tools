@@ -48,10 +48,8 @@ const DataGovAu = mcpWorker({
   services: [],
   version,
   info: (c) => ({
-    title: portal(c) ? `CKAN: ${portal(c)}` : "data.gov.au",
-    description: portal(c)
-      ? "Query a CKAN open data portal."
-      : "Query Australian government open data through CKAN.",
+    title: portal(c) ?? "data.gov.au",
+    description: "Query open data through CKAN: data.gov.au, or the portal named with ?ckan=.",
     websiteUrl: portal(c) ?? "https://data.gov.au/data",
     instructions:
       "Column IDs are case-sensitive: run datastore_fields before writing SQL. Resource IDs " +
@@ -81,7 +79,7 @@ const DataGovAu = mcpWorker({
         },
       },
       async run({ sql, max_rows = 200 }, c) {
-        const r = await ckan(c.env, "datastore_search_sql", { sql }, portal(c));
+        const r = await ckan(c, "datastore_search_sql", { sql });
         const records = r.records ?? [];
         const capped = r.records_truncated
           ? "  (records_truncated — the server's row cap was hit; add LIMIT/OFFSET)"
@@ -119,7 +117,7 @@ const DataGovAu = mcpWorker({
         const id = resourceOf(resource_id, c);
         const payload: Record<string, unknown> = { resource_id: id, limit, offset };
         for (const [k, v] of Object.entries(rest)) if (v !== undefined) payload[k] = v;
-        const r = await ckan(c.env, "datastore_search", payload, portal(c));
+        const r = await ckan(c, "datastore_search", payload);
         const records = r.records ?? [];
         return (
           `resource ${id}\n` +
@@ -138,7 +136,7 @@ const DataGovAu = mcpWorker({
       input: { type: "object", properties: { resource_id: RESOURCE_ID } },
       async run({ resource_id }, c) {
         const id = resourceOf(resource_id, c);
-        const r = await ckan(c.env, "datastore_search", { resource_id: id, limit: 0 }, portal(c));
+        const r = await ckan(c, "datastore_search", { resource_id: id, limit: 0 });
         const fields = r.fields ?? [];
         const body = fields.map((f) => `  ${f.id}  (${f.type})`).join("\n");
         return `${fields.length} field(s) in ${id}:\n${body}\n\nTotal rows in resource: ${r.total}`;
@@ -147,7 +145,7 @@ const DataGovAu = mcpWorker({
 
     package_search: tool({
       description:
-        "Find datasets on data.gov.au (or the portal this connector names) by keyword and read off their resource IDs, marking " +
+        "Find datasets by keyword and read off their resource IDs, marking " +
         "which are datastore_active and so queryable. Try q: 'ACNC charities', " +
         "'ASIC companies'.",
       input: {
@@ -159,8 +157,7 @@ const DataGovAu = mcpWorker({
         },
       },
       async run({ q = "", rows = 10, start = 0 }, c) {
-        const r = await ckan(c.env, "package_search", { q, rows, start }, portal(c));
-        return describeDatasets(r, q, start);
+        return describeDatasets(await ckan(c, "package_search", { q, rows, start }), q, start);
       },
     }),
   },

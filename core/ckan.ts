@@ -8,6 +8,7 @@
  * that the address itself is tried. Every candidate is confirmed by asking it for a package
  * count (package_search with rows=0), which any CKAN answers without a login.
  */
+import { siteBase } from "./drupal";
 import type { Fetcher } from "./net";
 
 /** Whether a page shows signs of CKAN: its generator tag, its markup, or catalogue links. */
@@ -58,4 +59,27 @@ export const findCkan = async (candidates: string[], get: Fetcher) => {
     if (body?.success === true) return root;
   }
   return null;
+};
+
+/** A portal's catalogue root, found once per isolate: the address itself, else its links. */
+const roots = new Map<string, Promise<string>>();
+export const ckanRoot = (site: string, get: Fetcher) => {
+  const base = siteBase(site);
+  let root = roots.get(base);
+  if (!root) {
+    root = (async () => {
+      if (await findCkan([base], get)) return base;
+      const home = await get(`${base}/`).catch(() => null);
+      const html = home?.ok ? await home.text() : (await home?.body?.cancel(), "");
+      const found = await findCkan(ckanCandidates(base, html).slice(1), get);
+      if (found) return found;
+      throw new Error(
+        `No CKAN Action API found at ${base}. Give the catalogue's root, the address under ` +
+          "which /api/3/action/ answers (data.gov.au's is https://data.gov.au/data).",
+      );
+    })();
+    roots.set(base, root);
+    root.catch(() => roots.delete(base));
+  }
+  return root;
 };
