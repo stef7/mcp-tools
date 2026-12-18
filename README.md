@@ -246,9 +246,13 @@ that route is asked alongside, and whichever lets the page through first is used
 answer is dropped). So a slow or stalling site costs about a second, not plain's full wait, at the
 price of paying the Unblocker or epctex for some pages plain would have got in the end.
 
-A URL that no route got any answer from is remembered for an hour, so asking again fails at once
-instead of waiting out the budget a second time. `fetch_url` remembers it per URL and route list
-(silence to `plain` does not stop a try through the Unblocker), and `force: true` asks again now.
+A URL that no route got any answer from is remembered, so asking again fails at once instead of
+waiting out the budget a second time. `fetch_url` leaves the URL alone for a week, and then asks
+the site's front page, after its answer has gone back: if that is silent too, the whole site is
+left alone for a day. Both are kept per route list (silence to `plain` does not stop a try through
+the Unblocker), the error says what was skipped and since when, and `force: true` asks again now.
+A job that retries a silent site on purpose should pass `force: true` on the retry. Other workers'
+egress calls with `maxAge` remember a failure for `maxAge` or an hour, whichever is shorter.
 
 Each route tried is timed into the Workers Analytics Engine dataset `egress_timings` (binding
 `TIMINGS` on mcp-fetch): route, outcome (`answered`, `blocked`, `no answer`), host and status as
