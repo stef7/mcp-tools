@@ -18,7 +18,7 @@ import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, siteFromPath, tool, type Ctx } from "../../../core/mcp";
 import { detectSite, switchedSearch, type Detected } from "../../../core/cms";
-import { egressFetcher } from "../../../core/net";
+import { DISCOVERY_MAX_AGE, egressFetcher, READER_VIA } from "../../../core/net";
 
 /** Which worker reads which kind of site. */
 const ADAPTER = {
@@ -36,7 +36,8 @@ const cache = new Map<string, { at: number; found: Promise<Detected> }>();
 const detect = (site: string, env: Env) => {
   const hit = cache.get(site);
   if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.found;
-  const found = detectSite(site, egressFetcher(env.FETCH));
+  // Each probe may come from mcp-fetch's shared cache, so a new instance need not ask again.
+  const found = detectSite(site, egressFetcher(env.FETCH, READER_VIA, DISCOVERY_MAX_AGE));
   cache.set(site, { at: Date.now(), found });
   // A failed detection is not worth keeping: the next request tries again.
   found.catch(() => cache.delete(site));

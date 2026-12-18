@@ -12,8 +12,8 @@ export default defineConfig({
         dev: { access: { aud: "test", identity: { email: "me@example.com" } } },
         // mcp-helios keeps administrators' sessions in SESSIONS; dav-todoist keeps the names
         // calendar apps gave their events in DAV_MAP.
-        // mcp-wp keeps saved logins in WP_LOGINS.
-        kvNamespaces: ["SESSIONS", "DAV_MAP", "WP_LOGINS"],
+        // mcp-wp keeps saved logins in WP_LOGINS; mcp-fetch keeps pages in CACHE.
+        kvNamespaces: ["SESSIONS", "DAV_MAP", "WP_LOGINS", "CACHE"],
         // mcp-mail's inbox, and the bucket its raw messages and attachments go to.
         d1Databases: ["MAIL_DB"],
         r2Buckets: ["MAIL_FILES"],
