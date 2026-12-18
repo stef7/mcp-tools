@@ -27,7 +27,7 @@ workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL; any CKAN portal with ?ckan=
 workers/mcp-ghost/           Ghost publications
 workers/mcp-drupal/          any Drupal site, by whichever route it leaves open
-workers/mcp-mcpify/          any site of a known kind: detects it and serves the tools of the worker that reads it. Own door
+workers/mcp-mcpify/          any site of a known kind: detects it and serves the tools of the worker that reads it. Own door; detect_site in the toolkit
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
@@ -540,6 +540,10 @@ and `?ckan=` for a CKAN portal, and gains `?spec=` for an API) and narrows `tool
 adapter here yet, since mcp-ghost needs a Content API key per site; such a site, or one where
 nothing was found, gets the fetch and archive tools, which read any page. mcp-wp and
 mcp-drupal also accept the site in the path.
+
+The toolkit binds mcpify with `"tools": "mcpify"` on its service entry, so only `detect_site`
+comes through there: the toolkit binds the adapters directly already, and switching by
+`?site=` only makes sense on mcpify's own door.
 
 ## Running an election on Helios
 

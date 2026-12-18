@@ -17,6 +17,7 @@ interface __BaseEnv_Env {
 	ETHICALJOBS: Fetcher /* mcp-ethicaljobs */;
 	OPENAPI: Fetcher /* mcp-openapi */;
 	DRUPAL: Fetcher /* mcp-drupal */;
+	MCPIFY: Fetcher /* mcp-mcpify */;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
