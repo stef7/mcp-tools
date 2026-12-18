@@ -1,11 +1,11 @@
 /**
- * mcp-mcpify and core/cms.ts: detecting what a site is, and handing the connector to the worker
+ * mcpify and core/cms.ts: detecting what a site is, and handing the connector to the worker
  * that reads it. The adapters are the real workers (mcp-wp, mcp-drupal, mcp-openapi,
  * mcp-fetch), against the fake sites in scripts/, bound here as they are on Cloudflare.
  */
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
-import Mcpify from "../workers/mcp-mcpify/src/index";
+import Mcpify from "../workers/mcpify/src/index";
 import WpWorker from "../workers/mcp-wp/src/index";
 import DrupalWorker from "../workers/mcp-drupal/src/index";
 import OpenApiWorker from "../workers/mcp-openapi/src/index";
@@ -128,10 +128,8 @@ describe("switchedSearch", () => {
     );
   });
 
-  it("narrows to the workers that read any site when none is named", () => {
-    expect(switchedSearch("?title=x", null)).toBe(
-      "?title=x&tools=mcpify%2Cwp%2Cdrupal%2Copenapi%2Cfetch%2Carchives",
-    );
+  it("narrows to detect_site when no site is named", () => {
+    expect(switchedSearch("?title=x", null)).toBe("?title=x&tools=mcpify");
   });
 });
 
@@ -164,11 +162,8 @@ describe("the worker", () => {
     expect(got.some((n) => n.startsWith("openapi_"))).toBe(false);
   });
 
-  it("offers detect_site and the generic tools of the any-site workers without a site", async () => {
-    const got = await names("");
-    expect(got).toContain("mcpify_detect_site");
-    for (const p of ["wp_", "drupal_", "openapi_", "fetch_"])
-      expect(got.some((n) => n.startsWith(p))).toBe(true);
+  it("offers detect_site alone without a site", async () => {
+    expect(await names("")).toEqual(["mcpify_detect_site"]);
   });
 
   it("calls the adapter's tool for the site it switched to", async () => {
