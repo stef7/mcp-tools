@@ -12,6 +12,6 @@
     { "binding": "WP", "service": "mcp-wp" },
     { "binding": "DRUPAL", "service": "mcp-drupal" },
     { "binding": "OPENAPI", "service": "mcp-openapi" },
-    { "binding": "DATA_GOV_AU", "service": "mcp-data-gov-au" }
+    { "binding": "CKAN", "service": "mcp-ckan" }
   ]
 }

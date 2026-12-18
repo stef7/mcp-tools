@@ -201,7 +201,7 @@ export const detectSite = async (raw: string, get: Fetcher): Promise<Detected> =
  *   wordpress   ?site=x  ->  ?wp=x&tools=mcpify,wp
  *   drupal      ?site=x  ->  ?site=x&tools=mcpify,drupal
  *   openapi     ?site=x  ->  ?site=x&spec=<document>&tools=mcpify,openapi
- *   ckan        ?site=x  ->  ?ckan=<catalogue root>&tools=mcpify,data_gov_au
+ *   ckan        ?site=x  ->  ?ckan=<catalogue root>&tools=mcpify,ckan
  *   otherwise   ?site=x  ->  ?site=x&tools=mcpify,fetch,archives
  *   no site              ->  ?tools=mcpify   (detect_site only: the toolkit has the rest)
  */
@@ -226,7 +226,7 @@ export const switchedSearch = (
   } else if (d?.kind === "ckan" && d.api) {
     p.delete("site");
     p.set("ckan", d.api);
-    narrow(["data_gov_au"]);
+    narrow(["ckan"]);
   } else narrow(["fetch", "archives"]);
   return `?${p}`;
 };

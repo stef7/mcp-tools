@@ -8,7 +8,7 @@
  *
  * The adapters are the workers bound here, each reading any site of its kind: mcp-wp for
  * WordPress, mcp-drupal for Drupal, mcp-openapi for an API with an OpenAPI document,
- * mcp-data-gov-au for a CKAN data portal. Their tools come through as they are (`wp_…`,
+ * mcp-ckan for a CKAN data portal. Their tools come through as they are (`wp_…`,
  * `openapi_…`), so logins, confirmations and caching stay where they already work. What this
  * worker adds is the switch: it detects the kind of site once (core/cms.ts, cached six hours)
  * and rewrites the connector's query string into the one that worker reads, narrowed to it. A
@@ -25,7 +25,7 @@ const ADAPTER = {
   wordpress: "mcp-wp (tools named wp_…)",
   drupal: "mcp-drupal (tools named drupal_…)",
   openapi: "mcp-openapi (tools named openapi_…), one per operation in the document",
-  ckan: "mcp-data-gov-au (tools named data_gov_au_…), which reads any CKAN portal given ?ckan=",
+  ckan: "mcp-ckan (tools named ckan_…), which reads any CKAN portal given ?ckan=",
   ghost:
     "none here yet: mcp-ghost reads Ghost, but needs the site's Content API key set up. " +
     "The fetch and archive tools read its pages meanwhile",

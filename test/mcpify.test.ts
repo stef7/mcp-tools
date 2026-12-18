@@ -10,7 +10,7 @@ import WpWorker from "../workers/mcp-wp/src/index";
 import DrupalWorker from "../workers/mcp-drupal/src/index";
 import OpenApiWorker from "../workers/mcp-openapi/src/index";
 import FetchWorker from "../workers/mcp-fetch/src/index";
-import DataGovAuWorker from "../workers/mcp-data-gov-au/src/index";
+import CkanWorker from "../workers/mcp-ckan/src/index";
 import { actionUrl, ckanCandidates, ckanSignals } from "../core/ckan";
 import { cmsOf, detectSite, isSpec, knownHost, serviceDesc, switchedSearch } from "../core/cms";
 import { plainFetch } from "../core/net";
@@ -29,7 +29,7 @@ const mcpify = () => {
     DRUPAL: new DrupalWorker(ctx, env),
     OPENAPI: new OpenApiWorker(ctx, env),
     FETCH: new FetchWorker(ctx, env),
-    DATA_GOV_AU: new DataGovAuWorker(ctx, { ...env, FETCH: undefined } as unknown as Env),
+    CKAN: new CkanWorker(ctx, { ...env, FETCH: undefined } as unknown as Env),
   } as unknown as Env);
 };
 const names = async (search: string) =>
@@ -154,10 +154,10 @@ describe("switchedSearch", () => {
     ).toBe("?site=example.org&spec=https%3A%2F%2Fexample.org%2Fo.json&tools=mcpify%2Copenapi");
   });
 
-  it("hands a CKAN portal to mcp-data-gov-au as ?ckan=", () => {
+  it("hands a CKAN portal to mcp-ckan as ?ckan=", () => {
     expect(
       switchedSearch("?site=example.org", { kind: "ckan", api: "https://example.org/data" }),
-    ).toBe("?ckan=https%3A%2F%2Fexample.org%2Fdata&tools=mcpify%2Cdata_gov_au");
+    ).toBe("?ckan=https%3A%2F%2Fexample.org%2Fdata&tools=mcpify%2Cckan");
   });
 
   it("falls back to fetch and archives, and keeps a connector's own narrowing", () => {
@@ -199,12 +199,12 @@ describe("the worker", () => {
     expect(got.some((n) => n.startsWith("wp_") || n.startsWith("fetch_"))).toBe(false);
   });
 
-  it("hands a CKAN portal to mcp-data-gov-au, whose tools then read it", async () => {
+  it("hands a CKAN portal to mcp-ckan, whose tools then read it", async () => {
     const got = await names(`?site=${ckanBase}`);
-    expect(got).toContain("data_gov_au_package_search");
+    expect(got).toContain("ckan_package_search");
     expect(got.some((n) => n.startsWith("fetch_") || n.startsWith("wp_"))).toBe(false);
     const r = (await mcpify().call(
-      "data_gov_au_package_search",
+      "ckan_package_search",
       { q: "trusts" },
       { search: `?site=${ckanBase}` },
     )) as { content: { text: string }[] };

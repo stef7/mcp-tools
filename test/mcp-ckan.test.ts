@@ -1,12 +1,12 @@
 /**
- * mcp-data-gov-au. data.gov.au is not called; what is pinned down here is the row-echo cap, the
+ * mcp-ckan. data.gov.au is not called; what is pinned down here is the row-echo cap, the
  * dataset listing, the tool list, and reading another CKAN portal named with ?ckan=, against the
  * fake one in scripts/mock-ckan.mjs.
  */
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
-import Worker from "../workers/mcp-data-gov-au/src/index";
-import { describeDatasets, echoRecords, fieldLine } from "../workers/mcp-data-gov-au/src/ckan";
+import Worker from "../workers/mcp-ckan/src/index";
+import { describeDatasets, echoRecords, fieldLine } from "../workers/mcp-ckan/src/ckan";
 
 type Spec = { name: string; description: string; annotations: Record<string, boolean> };
 
@@ -16,16 +16,16 @@ describe("the tool list", () => {
   it("carries the worker's prefix and reads only", async () => {
     const specs = await tools();
     expect(specs.map((t) => t.name)).toEqual([
-      "data_gov_au_datastore_sql",
-      "data_gov_au_datastore_search",
-      "data_gov_au_datastore_fields",
-      "data_gov_au_package_search",
+      "ckan_datastore_sql",
+      "ckan_datastore_search",
+      "ckan_datastore_fields",
+      "ckan_package_search",
     ]);
     expect(specs.every((t) => t.annotations.readOnlyHint)).toBe(true);
   });
 
   it("shows the ACNC resource ID in the SQL example, so it can be copied", async () => {
-    const sql = (await tools()).find((t) => t.name === "data_gov_au_datastore_sql");
+    const sql = (await tools()).find((t) => t.name === "ckan_datastore_sql");
     expect(sql!.description).toContain('"8fb32972-24e9-4c95-885e-7140be51be8a"');
   });
 });
@@ -112,14 +112,14 @@ describe("a portal named with ?ckan=", () => {
     }[];
 
   it("finds the catalogue under the address from its front page's links, and lists datasets", async () => {
-    const r = await call("data_gov_au_package_search", { q: "trusts" });
+    const r = await call("ckan_package_search", { q: "trusts" });
     expect(r.isError).toBeFalsy();
     expect(r.content[0]!.text).toContain("Register of trusts");
     expect(r.content[0]!.text).toContain("6a7b8c9d-0000-4000-8000-00000000c4a1");
   });
 
   it("passes filters as JSON in a GET, as CKAN reads them, and never sends the token", async () => {
-    const r = await call("data_gov_au_datastore_search", {
+    const r = await call("ckan_datastore_search", {
       resource_id: "6a7b8c9d-0000-4000-8000-00000000c4a1",
       filters: { State: "VIC" },
     });
@@ -131,7 +131,7 @@ describe("a portal named with ?ckan=", () => {
   });
 
   it("needs a resource ID there, since the ACNC default is data.gov.au's", async () => {
-    const r = await call("data_gov_au_datastore_fields", {});
+    const r = await call("ckan_datastore_fields", {});
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toContain("resource_id is required");
   });
@@ -148,7 +148,7 @@ describe("a portal named with ?ckan=", () => {
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "data_gov_au_package_search", arguments: { q: "trusts" } },
+          params: { name: "ckan_package_search", arguments: { q: "trusts" } },
         }),
       }),
     );

@@ -1,6 +1,6 @@
 /**
  * Finding a CKAN portal's Action API from any address on it, for mcpify's detection and for
- * mcp-data-gov-au, which reads any CKAN portal named per request.
+ * mcp-ckan, which reads any CKAN portal named per request.
  *
  * The API lives under the catalogue's root, which is not always the site's: data.gov.au's front
  * page is another CMS and its catalogue is at /data, so /data/api/3/action/… is the API. The
