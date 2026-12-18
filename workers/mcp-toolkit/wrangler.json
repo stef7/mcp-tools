@@ -22,6 +22,7 @@
     { "binding": "QON", "service": "mcp-qon" },
     { "binding": "ETHICALJOBS", "service": "mcp-ethicaljobs" },
     { "binding": "OPENAPI", "service": "mcp-openapi" },
-    { "binding": "DRUPAL", "service": "mcp-drupal" }
+    { "binding": "DRUPAL", "service": "mcp-drupal" },
+    { "binding": "MCPIFY", "service": "mcp-mcpify", "tools": "mcpify" }
   ]
 }
