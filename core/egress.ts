@@ -128,7 +128,35 @@ export type EgressEnv = {
   APIFY_TOKEN?: string;
   /** This worker's default order, e.g. "tunnel,smart". */
   EGRESS_VIA?: string;
+  /** Workers Analytics Engine dataset for each route's timing; see `timed`. Optional. */
+  TIMINGS?: {
+    writeDataPoint(point: { blobs?: string[]; doubles?: number[]; indexes?: string[] }): void;
+  };
 };
+
+/**
+ * One data point per route tried: which route, what came of it, the host, the status, and how
+ * many milliseconds it took to answer (headers, not the body). Enough to set each route's wait
+ * from what sites really do. Query it with the Analytics Engine SQL API, e.g.
+ *
+ *   SELECT blob1 AS route, quantileExactWeighted(0.95)(double1, _sample_interval) AS p95_ms
+ *   FROM egress_timings WHERE blob2 = 'answered' GROUP BY route
+ *
+ * Writing never waits and never fails the fetch.
+ */
+const timed =
+  (env: EgressEnv, route: string, host: string, started: number) =>
+  (outcome: "answered" | "blocked" | "no answer", status = 0) => {
+    try {
+      env.TIMINGS?.writeDataPoint({
+        blobs: [route, outcome, host, String(status)],
+        doubles: [Date.now() - started],
+        indexes: [host],
+      });
+    } catch {
+      // A metrics hiccup is not worth losing the page over.
+    }
+  };
 
 export type EgressOptions = {
   headers?: Record<string, string>;
@@ -645,6 +673,7 @@ export const egress = async (
   /** The latest blocked answer, and where its note sits in `skipped`. */
   let blocked: { response: Response; via: Route; at: number } | undefined;
   const order = orderFor(env, opts);
+  const host = new URL(url).host;
   /** Routes from the open internet that got no answer at all; the Mac's two are left out. */
   let unanswered = 0;
   for (const via of order) {
@@ -654,15 +683,18 @@ export const egress = async (
       continue;
     }
     let response: Response;
+    const done = timed(env, via, host, Date.now());
     try {
       response = await route();
     } catch (e) {
+      done("no answer");
       if (!(e instanceof Pass)) throw e;
       skipped.push(e.message);
       if (via !== "tunnel" && via !== "browser") unanswered++;
       continue;
     }
     const why = blockedBy(response);
+    done(why ? "blocked" : "answered", response.status);
     if (!why) return { response, via, skipped };
     // Kept, not read: the fallback is next, and if it cannot connect this is the answer.
     await blocked?.response.body?.cancel();
@@ -676,9 +708,12 @@ export const egress = async (
     return { response: blocked.response, via: blocked.via, skipped };
   }
   let response: Response;
+  const done = timed(env, "fallback", host, Date.now());
   try {
     response = await plain();
+    done("answered", response.status);
   } catch (e) {
+    done("no answer");
     skipped.push(`fallback: ${e instanceof Error ? e.message : String(e)}`);
     if (!blocked) throw noAnswer(url, skipped, unanswered + 1);
     // Its note describes the very answer being returned, so it was not skipped.
