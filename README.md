@@ -241,6 +241,10 @@ at most 4 seconds for the site to start answering; each route after it waits onl
 left; and shelvick is skipped, saying so, when less than 15 seconds would be left for its own
 budget once its run has started. `tunnel` and `browser` keep their own timeouts.
 
+A URL that no route got any answer from is remembered for an hour, so asking again fails at once
+instead of waiting out the budget a second time. `fetch_url` remembers it per URL and route list
+(silence to `plain` does not stop a try through the Unblocker), and `force: true` asks again now.
+
 **epctex** — [epctex/web-fetch-api](https://apify.com/epctex/web-fetch-api), a multi-tenant Apify
 Server Actor: one `POST` to `epctex--web-fetch-api.apify.actor/api/fetch`, the page in the answer.
 It is asked without a browser ($0.00039 a page), and again with one ($0.00079) only when that

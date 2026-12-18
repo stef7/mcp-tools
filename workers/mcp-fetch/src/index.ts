@@ -25,7 +25,7 @@ import {
   stripHtml,
   withBase,
 } from "../../../core/web";
-import { egress, ROUTES, type Via } from "../../../core/egress";
+import { egress, parseVia, ROUTES, type Via } from "../../../core/egress";
 
 const FORMATS = ["auto", "markdown", "text", "raw", "images"] as const;
 type Format = (typeof FORMATS)[number];
@@ -180,8 +180,30 @@ const browserHeaders = (url: string) => ({
   Referer: new URL(url).origin + "/",
 });
 
+/** A KV key: KV keys stop at 512 bytes, so a longer one is named by its hash, and two never meet. */
+const kvKey = async (prefix: string, text: string) => {
+  if (prefix.length + text.length <= 480) return prefix + text;
+  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return `${prefix}#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+
+/** How long a URL that no route got any answer from is left alone, in seconds. */
+const SILENT_FOR = 3600;
+/** One key per URL and route list: a URL silent to plain may still answer the Unblocker. */
+const silentKey = (url: string, via?: Via) =>
+  kvKey("silent:", `${(parseVia(via) ?? ["smart"]).join(",")}|${url}`);
+
 const download = async (env: Env, url: string, via?: Via) => {
-  const got = await egress(env, url, { headers: browserHeaders(url), ...(via && { via }) });
+  const got = await egress(env, url, { headers: browserHeaders(url), ...(via && { via }) }).catch(
+    async (e: Error) => {
+      // egress throws only when nothing answered at all; a refusal comes back as a response.
+      await env.CACHE.put(await silentKey(url, via), "", {
+        expirationTtl: SILENT_FOR,
+        metadata: { at: Date.now(), error: e.message.slice(0, 500) },
+      });
+      throw e;
+    },
+  );
   const res = got.response;
   const route = got.skipped.length ? `${got.via} (${got.skipped.join("; ")})` : got.via;
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url} via ${route}`);
@@ -203,6 +225,16 @@ const bytesFor = async (env: Env, url: string, force: boolean, via?: Via, maxAge
     const hit = fresh ? await env.CACHE.get(`raw:${url}`, "arrayBuffer") : null;
     const ct = hit ? await env.CACHE.get(`ct:${url}`) : null;
     if (hit) return { bytes: new Uint8Array(hit), ct, cached: true, route: "cache" };
+    const silent = await env.CACHE.getWithMetadata<{ at: number; error: string }>(
+      await silentKey(url, via),
+    );
+    if (silent.metadata) {
+      const mins = Math.max(1, Math.round((Date.now() - silent.metadata.at) / 60000));
+      throw new Error(
+        `${silent.metadata.error} (remembered from ${mins} min ago, so not asked again; ` +
+          `pass force: true to try now)`,
+      );
+    }
   }
   const { bytes, ct, route } = await download(env, url, via);
   await env.CACHE.put(`raw:${url}`, bytes);
@@ -403,7 +435,9 @@ const Tools = mcpWorker({
           },
           force: {
             type: "boolean",
-            description: "Re-download instead of using the cached bytes. Default false.",
+            description:
+              "Re-download instead of using the cached bytes, and ask again a URL that got no " +
+              "answer at all within the last hour (one is left alone that long). Default false.",
           },
           max_age: {
             type: "integer",
@@ -671,11 +705,7 @@ type Stored = { at: number; status: number; headers: [string, string][]; error?:
 /** The same URL asked for as JSON and as HTML is two answers, so Accept is part of the key. */
 const egressKey = async (url: string, headers: Record<string, string> = {}) => {
   const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1] ?? "";
-  const plain = `egress:${url}|${accept}`;
-  if (plain.length <= 480) return plain;
-  // KV keys stop at 512 bytes: a longer one is named by its hash, so two never share a key.
-  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain));
-  return `egress:#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return kvKey("egress:", `${url}|${accept}`);
 };
 
 /**
