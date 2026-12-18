@@ -187,20 +187,75 @@ const kvKey = async (prefix: string, text: string) => {
   return `${prefix}#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
 };
 
-/** How long a URL that no route got any answer from is left alone, in seconds. */
-const SILENT_FOR = 3600;
-/** One key per URL and route list: a URL silent to plain may still answer the Unblocker. */
-const silentKey = (url: string, via?: Via) =>
-  kvKey("silent:", `${(parseVia(via) ?? ["smart"]).join(",")}|${url}`);
+/** How long a URL that no route got any answer from is left alone: a week, in seconds. */
+const SILENT_URL_FOR = 7 * 86400;
+/** How long a site whose front page got no answer either is left alone: a day, as sites come back. */
+const SILENT_SITE_FOR = 86400;
+type Silence = { at: number; error: string };
+/** One key per route list: what is silent to plain may still answer the Unblocker. */
+const routesOf = (via?: Via) => (parseVia(via) ?? ["smart"]).join(",");
+const silentUrlKey = (url: string, via?: Via) => kvKey("silent:", `${routesOf(via)}|${url}`);
+const silentSiteKey = (url: string, via?: Via) =>
+  kvKey("silent-site:", `${routesOf(via)}|${new URL(url).host}`);
+const remember = async (env: Env, key: string, error: string, ttl: number) =>
+  env.CACHE.put(key, "", {
+    expirationTtl: ttl,
+    metadata: { at: Date.now(), error: error.slice(0, 500) } satisfies Silence,
+  });
 
-const download = async (env: Env, url: string, via?: Via) => {
+/** Why `url` is being left alone without asking, if it is. */
+const silenceFor = async (env: Env, url: string, via?: Via) => {
+  const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const site = await env.CACHE.getWithMetadata<Silence>(await silentSiteKey(url, via));
+  if (site.metadata)
+    return (
+      `Skipped, not asked: neither this page nor ${new URL(url).host}'s front page got any ` +
+      `answer at ${when(site.metadata.at)}, so the site is left alone for a day. Then: ` +
+      `${site.metadata.error} Pass force: true to try now.`
+    );
+  const page = await env.CACHE.getWithMetadata<Silence>(await silentUrlKey(url, via));
+  if (page.metadata)
+    return (
+      `Skipped, not asked: this URL got no answer at ${when(page.metadata.at)}, so it is ` +
+      `left alone for a week. Then: ${page.metadata.error} ` +
+      `Pass force: true to try now.`
+    );
+  return null;
+};
+
+/**
+ * Remembers a URL nothing answered for a week, and asks the site's front page, after the answer
+ * has gone back, whether the whole site is silent; if it is, the site is left alone for a day.
+ */
+const rememberSilence = async (
+  env: Env,
+  url: string,
+  via: Via | undefined,
+  error: string,
+  later: (p: Promise<unknown>) => void,
+) => {
+  const front = new URL("/", url).href;
+  if (url === front) return remember(env, await silentSiteKey(url, via), error, SILENT_SITE_FOR);
+  await remember(env, await silentUrlKey(url, via), error, SILENT_URL_FOR);
+  later(
+    egress(env, front, { headers: browserHeaders(front), ...(via && { via }) }).then(
+      async (got) => void (await got.response.body?.cancel()),
+      async (e: Error) =>
+        remember(env, await silentSiteKey(url, via), `${error} ${e.message}`, SILENT_SITE_FOR),
+    ),
+  );
+};
+
+const download = async (
+  env: Env,
+  url: string,
+  via?: Via,
+  later: (p: Promise<unknown>) => void = () => {},
+) => {
   const got = await egress(env, url, { headers: browserHeaders(url), ...(via && { via }) }).catch(
     async (e: Error) => {
       // egress throws only when nothing answered at all; a refusal comes back as a response.
-      await env.CACHE.put(await silentKey(url, via), "", {
-        expirationTtl: SILENT_FOR,
-        metadata: { at: Date.now(), error: e.message.slice(0, 500) },
-      });
+      await rememberSilence(env, url, via, e.message, later);
       throw e;
     },
   );
@@ -218,25 +273,30 @@ const download = async (env: Env, url: string, via?: Via) => {
  * Original bytes, from KV unless `force` says to go back to the origin, or `maxAge` (seconds)
  * says the cached copy is too old. A copy cached before downloads were dated counts as too old.
  */
-const bytesFor = async (env: Env, url: string, force: boolean, via?: Via, maxAge?: number) => {
+const bytesFor = async (
+  env: Env,
+  url: string,
+  force: boolean,
+  via?: Via,
+  maxAge?: number,
+  later?: (p: Promise<unknown>) => void,
+) => {
   if (!force) {
     const at = maxAge === undefined ? null : Number(await env.CACHE.get(`at:${url}`));
     const fresh = maxAge === undefined || (!!at && Date.now() - at <= maxAge * 1000);
     const hit = fresh ? await env.CACHE.get(`raw:${url}`, "arrayBuffer") : null;
     const ct = hit ? await env.CACHE.get(`ct:${url}`) : null;
     if (hit) return { bytes: new Uint8Array(hit), ct, cached: true, route: "cache" };
-    const silent = await env.CACHE.getWithMetadata<{ at: number; error: string }>(
-      await silentKey(url, via),
-    );
-    if (silent.metadata) {
-      const mins = Math.max(1, Math.round((Date.now() - silent.metadata.at) / 60000));
-      throw new Error(
-        `${silent.metadata.error} (remembered from ${mins} min ago, so not asked again; ` +
-          `pass force: true to try now)`,
-      );
-    }
+    const silent = await silenceFor(env, url, via);
+    if (silent) throw new Error(silent);
   }
-  const { bytes, ct, route } = await download(env, url, via);
+  const { bytes, ct, route } = await download(env, url, via, later);
+  // A forced try that got through ends the silence it was asked past.
+  if (force)
+    await Promise.all([
+      env.CACHE.delete(await silentUrlKey(url, via)),
+      env.CACHE.delete(await silentSiteKey(url, via)),
+    ]);
   await env.CACHE.put(`raw:${url}`, bytes);
   await env.CACHE.put(`at:${url}`, String(Date.now()));
   if (ct) await env.CACHE.put(`ct:${url}`, ct);
@@ -437,7 +497,8 @@ const Tools = mcpWorker({
             type: "boolean",
             description:
               "Re-download instead of using the cached bytes, and ask again a URL that got no " +
-              "answer at all within the last hour (one is left alone that long). Default false.",
+              "answer at all (one is left alone for a week, and its whole site for a day when " +
+              "the site's front page got none either). Default false.",
           },
           max_age: {
             type: "integer",
@@ -509,6 +570,7 @@ const Tools = mcpWorker({
             force === true && !cache_only,
             via,
             cache_only ? undefined : (max_age ?? undefined),
+            (p) => c.exec.waitUntil(p),
           );
           const kind = kindOf(page, ct ?? null);
           // Pictures go back as they are; nothing is stored as text for them.
