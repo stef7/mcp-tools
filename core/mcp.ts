@@ -150,8 +150,13 @@ type Config = {
    * Naming `prefix` (a string, or a list for a worker that serves several) skips the lookup,
    * which is worth doing: the lookup asks every bound worker for its tools, and building that
    * list can cost a bound worker real work.
+   *
+   * `tools` narrows what a bound worker lists here: it becomes the `?tools=` of every request
+   * passed on to that worker. mcp-toolkit binds mcpify with `"tools": "mcpify"`, so only its
+   * own detect_site comes through, not the wp_ and openapi_ tools it re-exports, which the
+   * toolkit already binds directly.
    */
-  services?: { binding: string; service: string; prefix?: string | string[] }[];
+  services?: { binding: string; service: string; prefix?: string | string[]; tools?: string }[];
   tools: Tools | ((c: Ctx) => Tools | Promise<Tools>);
   info?: (c: Ctx) => Info;
   /** What `confirm: true` appends to a description. Per-tool strings override it. */
@@ -283,15 +288,24 @@ export const mcpWorker = (cfg: Config) => {
         // is a list — and a list that may be incomplete, which `#owner` is there to cover.
         prefixes: [s.prefix ?? prefixOf(s.service)].flat(),
         rpc: (this.env as unknown as Record<string, unknown>)[s.binding] as Remote,
+        only: s.tools,
       }));
+
+    /** A request as one bound worker should see it: narrowed to its `tools`, if it has any. */
+    #for = (only: string | undefined, req: Call): Call => {
+      if (!only) return req;
+      const p = new URLSearchParams(req.search);
+      p.set("tools", only);
+      return { ...req, search: `?${p}` };
+    };
 
     /** The bound worker whose prefix claims this name, by the longest match, so nesting is
      *  unambiguous when one prefix is a prefix of another. */
     #claimant = (name: string) =>
       this.#remotes()
-        .flatMap((r) => r.prefixes.map((prefix) => ({ prefix, rpc: r.rpc })))
+        .flatMap((r) => r.prefixes.map((prefix) => ({ prefix, r })))
         .filter((c) => name.startsWith(c.prefix))
-        .sort((a, b) => b.prefix.length - a.prefix.length)[0]?.rpc;
+        .sort((a, b) => b.prefix.length - a.prefix.length)[0]?.r;
 
     /**
      * Which bound worker lists this name, asked only once no prefix claims it. A worker that is
@@ -300,7 +314,7 @@ export const mcpWorker = (cfg: Config) => {
     #owner = async (name: string, onward: Call) => {
       const asked = await Promise.allSettled(
         this.#remotes().map(async (r) =>
-          (await r.rpc.tools(onward)).some((t) => t.name === name) ? r.rpc : null,
+          (await r.rpc.tools(this.#for(r.only, onward))).some((t) => t.name === name) ? r : null,
         ),
       );
       return asked.flatMap((a) => (a.status === "fulfilled" && a.value ? [a.value] : []))[0];
@@ -339,7 +353,9 @@ export const mcpWorker = (cfg: Config) => {
       // failure is recorded for the GET page and skipped rather than thrown. The callback is
       // async so that a binding that is missing outright throws into the promise, not out of
       // the map.
-      const asked = await Promise.allSettled(wantedRemotes.map(async (r) => r.rpc.tools(onward)));
+      const asked = await Promise.allSettled(
+        wantedRemotes.map(async (r) => r.rpc.tools(this.#for(r.only, onward))),
+      );
       const remote = asked.flatMap((r, i) => {
         if (r.status === "fulfilled") return r.value;
         const name = wantedRemotes[i]!.prefixes[0]!.slice(0, -1);
@@ -369,8 +385,8 @@ export const mcpWorker = (cfg: Config) => {
         }
       }
       const onward = await this.#pass(req);
-      const rpc = this.#claimant(name) ?? (await this.#owner(name, onward));
-      return rpc ? rpc.call(name, args, onward) : err(`Unknown tool: ${name}`);
+      const r = this.#claimant(name) ?? (await this.#owner(name, onward));
+      return r ? r.rpc.call(name, args, this.#for(r.only, onward)) : err(`Unknown tool: ${name}`);
     }
 
     /** Resolve the identity before handing the request on: RPC cannot see Access itself. */

@@ -19,7 +19,7 @@ import { mcpWorker, tool } from "../core/mcp";
 
 type Spec = { name: string };
 type Result = { content: { text: string }[]; isError?: boolean };
-type Entry = { binding: string; service: string; prefix?: string | string[] };
+type Entry = { binding: string; service: string; prefix?: string | string[]; tools?: string };
 
 const ping = tool({ description: "ping", run: () => "pong" });
 const ctx = () => createExecutionContext();
@@ -136,5 +136,41 @@ describe("the lookup itself", () => {
     const out = (await up.call("nope_ping", {}, {})) as Result;
     expect(out.isError).toBe(true);
     expect(out.content[0]!.text).toContain("Unknown tool: nope_ping");
+  });
+});
+
+describe("a bound worker narrowed by `tools`", () => {
+  /** An aggregator of its own, re-exporting mcp-plain beside its own tool. */
+  const Middle = mcpWorker({
+    name: "mcp-middle",
+    services: [{ binding: "PLAIN", service: "mcp-plain" }],
+    tools: { ping },
+  });
+  const middle = () => spawn(Middle, { PLAIN: spawn(Plain, env) });
+  const MIDDLE = { binding: "MIDDLE", service: "mcp-middle" };
+
+  it("lists only what `tools` names, so what the parent binds directly is not repeated", async () => {
+    const up = spawn(parent([{ ...MIDDLE, tools: "middle" }]), { MIDDLE: middle() });
+    expect(((await up.tools({})) as Spec[]).map((s) => s.name)).toEqual(["middle_ping"]);
+    const all = spawn(parent([MIDDLE]), { MIDDLE: middle() });
+    expect(((await all.tools({})) as Spec[]).map((s) => s.name)).toEqual([
+      "middle_ping",
+      "plain_ping",
+    ]);
+  });
+
+  it("passes the narrowing on with each call, and keeps the rest of the query", async () => {
+    const seen: string[] = [];
+    const rpc = {
+      tools: (r: { search?: string }) => (seen.push(r.search ?? ""), middle().tools(r)),
+      call: (n: string, a: unknown, r: { search?: string }) => (
+        seen.push(r.search ?? ""),
+        middle().call(n, a, r)
+      ),
+    };
+    const up = spawn(parent([{ ...MIDDLE, tools: "middle" }]), { MIDDLE: rpc });
+    const out = (await up.call("middle_ping", {}, { search: "?site=x" })) as Result;
+    expect(out.content[0]!.text).toContain("pong");
+    expect(seen).toEqual(["?site=x&tools=middle"]);
   });
 });
