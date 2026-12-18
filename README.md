@@ -237,9 +237,17 @@ of the two once plain is refused (shelvick's browser tier cost $0.0029 for a Rig
 and because it hands over any file, where shelvick's browser tiers cannot open a PDF.
 
 All the routes share one 55-second budget, so the whole fits a 60-second tool call. plain waits
-at most 8 seconds for the site to start answering; each route after it waits only as long as is
+at most 4 seconds for the site to start answering; each route after it waits only as long as is
 left; and shelvick is skipped, saying so, when less than 15 seconds would be left for its own
 budget once its run has started. `tunnel` and `browser` keep their own timeouts.
+
+A URL that no route got any answer from is remembered, so asking again fails at once instead of
+waiting out the budget a second time. `fetch_url` leaves the URL alone for a week, and then asks
+the site's front page, after its answer has gone back: if that is silent too, the whole site is
+left alone for a day. Both are kept per route list (silence to `plain` does not stop a try through
+the Unblocker), the error says what was skipped and since when, and `force: true` asks again now.
+A job that retries a silent site on purpose should pass `force: true` on the retry. Other workers'
+egress calls with `maxAge` remember a failure for `maxAge` or an hour, whichever is shorter.
 
 Each route tried is timed into the Workers Analytics Engine dataset `egress_timings` (binding
 `TIMINGS` on mcp-fetch): route, outcome (`answered`, `blocked`, `no answer`), host and status as
@@ -285,7 +293,7 @@ the billed total that has no run.
    Worker's `fetch` cannot use an HTTP proxy, so this opens a TCP socket to `proxy.apify.com:8000`
    and sends `CONNECT`. Needs `APIFY_PROXY_PASSWORD` on `mcp-fetch` — the password on Apify
    Console -> Proxy, not an API token — and a paid Apify plan. Billed per successful request. Any
-   refusal (407, Apify's 590–599) moves on. Each try waits 25 seconds at most. Any error status (400
+   refusal (407, Apify's 590–599) moves on. Each try waits 12 seconds at most. Any error status (400
    and up, 404 and 502 included) or failure code from Apify is tried once more, and the second answer stands; `skipped` says so. A
    407 is not retried, nor is a failure with no status (TLS, a timeout). A retry may be billed as a
    second request.

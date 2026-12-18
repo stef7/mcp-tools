@@ -767,7 +767,7 @@ describe("the budget", () => {
     expect(w.hosts()).toEqual([URL_]);
   });
 
-  it("stops waiting for plain after 8 seconds, so the routes after it get their turn", async () => {
+  it("stops waiting for plain after 4 seconds, so the routes after it get their turn", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const get = (async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === EPCTEX_URL) return epctexSays(200, "page");
@@ -777,10 +777,10 @@ describe("the budget", () => {
       );
     }) as typeof fetch;
     const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: get });
-    await vi.advanceTimersByTimeAsync(8_000);
+    await vi.advanceTimersByTimeAsync(4_000);
     const r = await got;
     expect(r.via).toBe("epctex");
-    expect(r.skipped).toEqual(["plain: no answer within 8s"]);
+    expect(r.skipped).toEqual(["plain: no answer within 4s"]);
   });
 });
 

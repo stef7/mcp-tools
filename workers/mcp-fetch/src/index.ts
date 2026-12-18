@@ -25,7 +25,7 @@ import {
   stripHtml,
   withBase,
 } from "../../../core/web";
-import { egress, ROUTES, type Via } from "../../../core/egress";
+import { egress, parseVia, ROUTES, type Via } from "../../../core/egress";
 
 const FORMATS = ["auto", "markdown", "text", "raw", "images"] as const;
 type Format = (typeof FORMATS)[number];
@@ -180,8 +180,85 @@ const browserHeaders = (url: string) => ({
   Referer: new URL(url).origin + "/",
 });
 
-const download = async (env: Env, url: string, via?: Via) => {
-  const got = await egress(env, url, { headers: browserHeaders(url), ...(via && { via }) });
+/** A KV key: KV keys stop at 512 bytes, so a longer one is named by its hash, and two never meet. */
+const kvKey = async (prefix: string, text: string) => {
+  if (prefix.length + text.length <= 480) return prefix + text;
+  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return `${prefix}#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
+
+/** How long a URL that no route got any answer from is left alone: a week, in seconds. */
+const SILENT_URL_FOR = 7 * 86400;
+/** How long a site whose front page got no answer either is left alone: a day, as sites come back. */
+const SILENT_SITE_FOR = 86400;
+type Silence = { at: number; error: string };
+/** One key per route list: what is silent to plain may still answer the Unblocker. */
+const routesOf = (via?: Via) => (parseVia(via) ?? ["smart"]).join(",");
+const silentUrlKey = (url: string, via?: Via) => kvKey("silent:", `${routesOf(via)}|${url}`);
+const silentSiteKey = (url: string, via?: Via) =>
+  kvKey("silent-site:", `${routesOf(via)}|${new URL(url).host}`);
+const remember = async (env: Env, key: string, error: string, ttl: number) =>
+  env.CACHE.put(key, "", {
+    expirationTtl: ttl,
+    metadata: { at: Date.now(), error: error.slice(0, 500) } satisfies Silence,
+  });
+
+/** Why `url` is being left alone without asking, if it is. */
+const silenceFor = async (env: Env, url: string, via?: Via) => {
+  const when = (at: number) => new Date(at).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const site = await env.CACHE.getWithMetadata<Silence>(await silentSiteKey(url, via));
+  if (site.metadata)
+    return (
+      `Skipped, not asked: neither this page nor ${new URL(url).host}'s front page got any ` +
+      `answer at ${when(site.metadata.at)}, so the site is left alone for a day. Then: ` +
+      `${site.metadata.error} Pass force: true to try now.`
+    );
+  const page = await env.CACHE.getWithMetadata<Silence>(await silentUrlKey(url, via));
+  if (page.metadata)
+    return (
+      `Skipped, not asked: this URL got no answer at ${when(page.metadata.at)}, so it is ` +
+      `left alone for a week. Then: ${page.metadata.error} ` +
+      `Pass force: true to try now.`
+    );
+  return null;
+};
+
+/**
+ * Remembers a URL nothing answered for a week, and asks the site's front page, after the answer
+ * has gone back, whether the whole site is silent; if it is, the site is left alone for a day.
+ */
+const rememberSilence = async (
+  env: Env,
+  url: string,
+  via: Via | undefined,
+  error: string,
+  later: (p: Promise<unknown>) => void,
+) => {
+  const front = new URL("/", url).href;
+  if (url === front) return remember(env, await silentSiteKey(url, via), error, SILENT_SITE_FOR);
+  await remember(env, await silentUrlKey(url, via), error, SILENT_URL_FOR);
+  later(
+    egress(env, front, { headers: browserHeaders(front), ...(via && { via }) }).then(
+      async (got) => void (await got.response.body?.cancel()),
+      async (e: Error) =>
+        remember(env, await silentSiteKey(url, via), `${error} ${e.message}`, SILENT_SITE_FOR),
+    ),
+  );
+};
+
+const download = async (
+  env: Env,
+  url: string,
+  via?: Via,
+  later: (p: Promise<unknown>) => void = () => {},
+) => {
+  const got = await egress(env, url, { headers: browserHeaders(url), ...(via && { via }) }).catch(
+    async (e: Error) => {
+      // egress throws only when nothing answered at all; a refusal comes back as a response.
+      await rememberSilence(env, url, via, e.message, later);
+      throw e;
+    },
+  );
   const res = got.response;
   const route = got.skipped.length ? `${got.via} (${got.skipped.join("; ")})` : got.via;
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url} via ${route}`);
@@ -196,15 +273,30 @@ const download = async (env: Env, url: string, via?: Via) => {
  * Original bytes, from KV unless `force` says to go back to the origin, or `maxAge` (seconds)
  * says the cached copy is too old. A copy cached before downloads were dated counts as too old.
  */
-const bytesFor = async (env: Env, url: string, force: boolean, via?: Via, maxAge?: number) => {
+const bytesFor = async (
+  env: Env,
+  url: string,
+  force: boolean,
+  via?: Via,
+  maxAge?: number,
+  later?: (p: Promise<unknown>) => void,
+) => {
   if (!force) {
     const at = maxAge === undefined ? null : Number(await env.CACHE.get(`at:${url}`));
     const fresh = maxAge === undefined || (!!at && Date.now() - at <= maxAge * 1000);
     const hit = fresh ? await env.CACHE.get(`raw:${url}`, "arrayBuffer") : null;
     const ct = hit ? await env.CACHE.get(`ct:${url}`) : null;
     if (hit) return { bytes: new Uint8Array(hit), ct, cached: true, route: "cache" };
+    const silent = await silenceFor(env, url, via);
+    if (silent) throw new Error(silent);
   }
-  const { bytes, ct, route } = await download(env, url, via);
+  const { bytes, ct, route } = await download(env, url, via, later);
+  // A forced try that got through ends the silence it was asked past.
+  if (force)
+    await Promise.all([
+      env.CACHE.delete(await silentUrlKey(url, via)),
+      env.CACHE.delete(await silentSiteKey(url, via)),
+    ]);
   await env.CACHE.put(`raw:${url}`, bytes);
   await env.CACHE.put(`at:${url}`, String(Date.now()));
   if (ct) await env.CACHE.put(`ct:${url}`, ct);
@@ -403,7 +495,10 @@ const Tools = mcpWorker({
           },
           force: {
             type: "boolean",
-            description: "Re-download instead of using the cached bytes. Default false.",
+            description:
+              "Re-download instead of using the cached bytes, and ask again a URL that got no " +
+              "answer at all (one is left alone for a week, and its whole site for a day when " +
+              "the site's front page got none either). Default false.",
           },
           max_age: {
             type: "integer",
@@ -475,6 +570,7 @@ const Tools = mcpWorker({
             force === true && !cache_only,
             via,
             cache_only ? undefined : (max_age ?? undefined),
+            (p) => c.exec.waitUntil(p),
           );
           const kind = kindOf(page, ct ?? null);
           // Pictures go back as they are; nothing is stored as text for them.
@@ -665,15 +761,13 @@ const KEPT_HEADERS = new Set([
 ]);
 /** KV takes up to 25 MiB; discovery's pages and indexes are far smaller. */
 const MAX_CACHED_BYTES = 5 * 1024 * 1024;
-type Stored = { at: number; status: number; headers: [string, string][] };
+/** How long a URL that no route could reach is taken as unreachable, in seconds. */
+const FAILURE_MAX_AGE = 3600;
+type Stored = { at: number; status: number; headers: [string, string][]; error?: string };
 /** The same URL asked for as JSON and as HTML is two answers, so Accept is part of the key. */
 const egressKey = async (url: string, headers: Record<string, string> = {}) => {
   const accept = Object.entries(headers).find(([k]) => k.toLowerCase() === "accept")?.[1] ?? "";
-  const plain = `egress:${url}|${accept}`;
-  if (plain.length <= 480) return plain;
-  // KV keys stop at 512 bytes: a longer one is named by its hash, so two never share a key.
-  const sum = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain));
-  return `egress:#${[...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return kvKey("egress:", `${url}|${accept}`);
 };
 
 /**
@@ -708,6 +802,7 @@ export default class extends Tools {
     if (key) {
       const hit = await this.env.CACHE.getWithMetadata<Stored>(key, "arrayBuffer");
       if (hit.value && hit.metadata && Date.now() - hit.metadata.at <= opts.maxAge! * 1000) {
+        if (hit.metadata.error) throw new Error(`${hit.metadata.error} (cached)`);
         const out = new Response(hit.value, {
           status: hit.metadata.status,
           headers: hit.metadata.headers,
@@ -716,7 +811,17 @@ export default class extends Tools {
         return out;
       }
     }
-    const { response, via, skipped } = await egress(this.env, url, opts);
+    const got = await egress(this.env, url, opts).catch(async (e: Error) => {
+      // A site that never answers a path (a firewall that drops it, say) would cost the whole
+      // budget on every visit, so that is remembered too, for at most an hour.
+      if (key)
+        await this.env.CACHE.put(key, "", {
+          expirationTtl: Math.max(60, Math.min(opts.maxAge!, FAILURE_MAX_AGE)),
+          metadata: { at: Date.now(), status: 0, headers: [], error: e.message.slice(0, 300) },
+        });
+      throw e;
+    });
+    const { response, via, skipped } = got;
     let out = new Response(response.body, response);
     if (key && PUBLIC_ROUTES.has(via) && !BLOCKED_STATUS.has(response.status)) {
       const body = await out.arrayBuffer();
