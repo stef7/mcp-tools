@@ -192,9 +192,6 @@ export const detectSite = async (raw: string, get: Fetcher): Promise<Detected> =
   return { base, kind: null, signals: [], status, notes };
 };
 
-/** The tools mcpify offers with no site named: itself and the workers that read any site. */
-export const GENERIC_TOOLS = ["mcpify", "wp", "drupal", "openapi", "fetch", "archives"] as const;
-
 /**
  * The connector query string that hands a site to the worker that reads it, from mcpify's own.
  * The site moves to the parameter that worker reads, and `tools` narrows the list to that
@@ -206,7 +203,7 @@ export const GENERIC_TOOLS = ["mcpify", "wp", "drupal", "openapi", "fetch", "arc
  *   openapi     ?site=x  ->  ?site=x&spec=<document>&tools=mcpify,openapi
  *   ckan        ?site=x  ->  ?ckan=<catalogue root>&tools=mcpify,data_gov_au
  *   otherwise   ?site=x  ->  ?site=x&tools=mcpify,fetch,archives
- *   no site              ->  ?tools=mcpify,wp,drupal,openapi,fetch,archives
+ *   no site              ->  ?tools=mcpify   (detect_site only: the toolkit has the rest)
  */
 export const switchedSearch = (
   search: string,
@@ -217,7 +214,7 @@ export const switchedSearch = (
   const narrow = (tools: readonly string[]) => {
     if (!p.has("tools")) p.set("tools", ["mcpify", ...tools].join(","));
   };
-  if (!site) narrow(GENERIC_TOOLS.slice(1));
+  if (!site) narrow([]);
   else if (d?.kind === "wordpress") {
     p.delete("site");
     p.set("wp", site);

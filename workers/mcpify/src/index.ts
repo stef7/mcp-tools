@@ -1,8 +1,8 @@
 /**
- * mcp-mcpify — any site as an MCP server: find out what it is, then hand it to the worker that
+ * mcpify — any site as an MCP server: find out what it is, then hand it to the worker that
  * reads that kind of site.
  *
- *  POST /                          detect_site, plus the tools that read any site
+ *  POST /                          detect_site only
  *  POST /?site=https://example.org  the tools of the worker that reads that site
  *  POST /https://example.org        the same, with the site in the path
  *
@@ -88,9 +88,8 @@ const Mcpify = mcpWorker({
       instructions: site
         ? `Tools for ${site}, from the worker that reads it. detect_site says what was found; ` +
           "if only fetch_ and archives_ tools are listed, nothing here reads it directly."
-        : "Start with detect_site(site) to see what a site is. The wp_, drupal_ and openapi_ " +
-          "tools read WordPress, Drupal and OpenAPI-described sites directly, fetch_ and " +
-          "archives_ any page; connect with ?site= for one site's own tools.",
+        : "detect_site(site) says what a site is and which tools read it. Connect with " +
+          "?site=<address> (or /<address>) to get that site's own tools.",
     };
   },
   status: async (c) => {
@@ -102,8 +101,8 @@ const Mcpify = mcpWorker({
 /**
  * The switch. A request naming a site, in the path or as `?site=`, has its query string
  * rewritten for the worker that reads it before the tools are listed or called, over HTTP and
- * over RPC alike (the toolkit calls `tools` and `call` directly). One naming none is narrowed
- * to the workers that read any site.
+ * over RPC alike (the toolkit calls `tools` and `call` directly). One naming none gets
+ * detect_site alone.
  */
 export default class extends Mcpify {
   #switch = async (req: { search?: string | undefined } = {}) => {
