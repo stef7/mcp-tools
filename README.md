@@ -27,7 +27,7 @@ workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
 workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
 workers/mcp-ghost/           Ghost publications
 workers/mcp-drupal/          any Drupal site, by whichever route it leaves open
-workers/mcp-mcpify/          any site of a known kind: detects it and serves the tools of the worker that reads it. Own door; detect_site in the toolkit
+workers/mcpify/              any site of a known kind: detects it and serves the tools of the worker that reads it. Own door; detect_site in the toolkit
 workers/mcp-apify/           what Apify is costing you, by service and by Actor
 workers/mcp-ai-gateway/      what model calls through Cloudflare AI Gateway cost, by model or day
 workers/mcp-happyhousesitters/ house sits on happyhousesitters.com.au, ranked around a date
@@ -512,7 +512,7 @@ which. The toolkit offers its generic tools (each takes `site`); a `?site=` conn
 
 ## Any site of a known kind (mcpify)
 
-`mcp-mcpify` finds out what kind of site an address is and hands the connector to the worker
+`mcpify` finds out what kind of site an address is and hands the connector to the worker
 that reads any site of that kind, given its address. Sites a worker is built for alone (ABC,
 aph.gov.au, …) are not kinds; the toolkit serves those. `core/cms.ts` tries, cheapest first:
 
@@ -525,11 +525,11 @@ aph.gov.au, …) are not kinds; the toolkit serves those. `core/cms.ts` tries, c
 
 The answer is cached six hours per site.
 
-| URL                               | Tools                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| `mcp-mcpify…/`                    | `detect_site`, plus the generic tools of wp, drupal, openapi, fetch, archives |
-| `mcp-mcpify…/?site=example.org`   | the tools of the worker that reads that kind of site (`wp_…`, `openapi_…`)    |
-| `mcp-mcpify…/https://example.org` | the same, with the site in the path                                           |
+| URL                           | Tools                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------- |
+| `mcpify…/`                    | `detect_site` only                                                         |
+| `mcpify…/?site=example.org`   | the tools of the worker that reads that kind of site (`wp_…`, `openapi_…`) |
+| `mcpify…/https://example.org` | the same, with the site in the path                                        |
 
 The adapters are bound as services, so their tools, logins and confirmations work as they do on
 their own doors: mcpify only rewrites the query string (`?site=` becomes `?wp=` for WordPress,
