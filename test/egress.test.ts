@@ -776,7 +776,8 @@ describe("the budget", () => {
         signal.addEventListener("abort", () => reject(signal.reason)),
       );
     }) as typeof fetch;
-    const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: get });
+    // No race here: plain is waited out, as it is when nothing quick comes after it.
+    const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: get, hedgeMs: 60_000 });
     await vi.advanceTimersByTimeAsync(4_000);
     const r = await got;
     expect(r.via).toBe("epctex");
@@ -846,5 +847,85 @@ describe("timings", () => {
     };
     const got = await egress({ TIMINGS }, URL_, { fetch: site().get });
     expect(got.response.status).toBe(200);
+  });
+});
+
+describe("racing plain", () => {
+  /** A site that answers plain only after `ms`, or never when `ms` is Infinity. */
+  const slowSite = (ms: number, body = "from plain") =>
+    (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === EPCTEX_URL) return epctexSays(200, "from epctex");
+      const signal = init!.signal!;
+      return new Promise<Response>((resolve, reject) => {
+        if (ms !== Infinity) setTimeout(() => resolve(page(body)), ms);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    }) as typeof fetch;
+  afterEach(() => void vi.useRealTimers());
+
+  it("asks the next route alongside after a second, and uses it when it answers first", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: slowSite(Infinity) });
+    await vi.advanceTimersByTimeAsync(1_000);
+    const r = await got;
+    expect(r.via).toBe("epctex");
+    expect(await r.response.text()).toBe("from epctex");
+    expect(r.skipped).toEqual([
+      "plain: no answer within 1s, so epctex was asked alongside and answered first",
+    ]);
+  });
+
+  it("asks nothing else when plain answers within the second", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const w = world({ site: () => page("quick"), epctex: () => epctexSays(200, "x") });
+    const r = await egress(TOKEN, URL_, { via: "plain,epctex", fetch: w.get });
+    expect(r.via).toBe("plain");
+    expect(w.hosts()).toEqual([URL_]);
+  });
+
+  it("still takes plain's answer when it comes before the rival's", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let rival: (r: Response) => void = () => {};
+    const get = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === EPCTEX_URL) return new Promise<Response>((r) => (rival = r));
+      return slowSite(1_500)(input, init);
+    }) as typeof fetch;
+    const got = egress(TOKEN, URL_, { via: "plain,epctex", fetch: get });
+    await vi.advanceTimersByTimeAsync(1_500);
+    const r = await got;
+    expect(r.via).toBe("plain");
+    expect(await r.response.text()).toBe("from plain");
+    rival(epctexSays(200, "late"));
+  });
+
+  it("does not race shelvick, whose browsers are slow and dear", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const asked: string[] = [];
+    const get = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      asked.push(String(input).split("?")[0]!);
+      return slowSite(2_000)(input, init);
+    }) as typeof fetch;
+    const got = egress(TOKEN, URL_, { via: "plain,shelvick", fetch: get });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const r = await got;
+    expect(r.via).toBe("plain");
+    expect(asked).toEqual([URL_]);
+  });
+
+  it("records the race in the timings: both routes, each once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const points: { blobs?: string[] }[] = [];
+    const env = {
+      ...TOKEN,
+      TIMINGS: { writeDataPoint: (p: { blobs?: string[] }) => void points.push(p) },
+    };
+    const got = egress(env, URL_, { via: "plain,epctex", fetch: slowSite(Infinity) });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await got;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(points.map((p) => p.blobs!.slice(0, 2))).toEqual([
+      ["epctex", "answered"],
+      ["plain", "no answer"],
+    ]);
   });
 });

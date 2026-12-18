@@ -241,6 +241,11 @@ at most 4 seconds for the site to start answering; each route after it waits onl
 left; and shelvick is skipped, saying so, when less than 15 seconds would be left for its own
 budget once its run has started. `tunnel` and `browser` keep their own timeouts.
 
+When plain has not answered within a second and the next route is `unblocker-proxy` or `epctex`,
+that route is asked alongside, and whichever lets the page through first is used (the other's
+answer is dropped). So a slow or stalling site costs about a second, not plain's full wait, at the
+price of paying the Unblocker or epctex for some pages plain would have got in the end.
+
 A URL that no route got any answer from is remembered for an hour, so asking again fails at once
 instead of waiting out the budget a second time. `fetch_url` remembers it per URL and route list
 (silence to `plain` does not stop a try through the Unblocker), and `force: true` asks again now.

@@ -182,6 +182,8 @@ export type EgressOptions = {
 
   /** The time all the routes share, in milliseconds; tests shorten it. */
   budgetMs?: number;
+  /** How long plain has before the next route is raced against it; tests shorten it. */
+  hedgeMs?: number;
 };
 
 export type Egress = { response: Response; via: Answered; skipped: string[] };
@@ -194,6 +196,13 @@ export const EGRESS_BUDGET_MS = 55_000;
  * Only the wait for headers is timed, so a large file that has started arriving is not cut off.
  */
 const PLAIN_TIMEOUT_MS = 4_000;
+/**
+ * How long plain has before the route after it is asked alongside. Plain's answers have come in
+ * under 0.3 seconds and its refusals under 1.2, so a second's silence is worth hedging against.
+ */
+const HEDGE_MS = 1_000;
+/** The routes quick and cheap enough to race against plain; shelvick's browsers are neither. */
+const RACED: ReadonlySet<Route> = new Set(["unblocker-proxy", "epctex"]);
 /** Plain is still worth a short try as the fallback when the routes before it used the budget. */
 const PLAIN_FLOOR_MS = 2_000;
 
@@ -618,11 +627,14 @@ export const egress = async (
   const left = () => end - Date.now();
   const method = (opts.method ?? "GET").toUpperCase();
   const pageOnly = method === "GET" ? undefined : `only fetches pages, not ${method}`;
+  /** Aborts plain once a route raced against it has answered. */
+  const stopPlain = new AbortController();
   /** Timed until the site starts answering, not while the body arrives. */
   const plain = async () => {
     const wait = Math.max(PLAIN_FLOOR_MS, Math.min(PLAIN_TIMEOUT_MS, left()));
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(new Error(`no answer within ${secs(wait)}`)), wait);
+    stopPlain.signal.addEventListener("abort", () => stop.abort(stopPlain.signal.reason));
     try {
       return await get(url, {
         headers,
@@ -676,26 +688,82 @@ export const egress = async (
   const host = new URL(url).host;
   /** Routes from the open internet that got no answer at all; the Mac's two are left out. */
   let unanswered = 0;
-  for (const via of order) {
+  type Outcome = { response: Response } | { error: unknown };
+  /** Each route's call, started once: a raced route may be started before the loop reaches it. */
+  const launched = new Map<Route, Promise<Outcome>>();
+  const launch = (via: Route, route: () => Promise<Response>) => {
+    let p = launched.get(via);
+    if (!p) {
+      const done = timed(env, via, host, Date.now());
+      p = route().then(
+        (response) => {
+          done(blockedBy(response) ? "blocked" : "answered", response.status);
+          return { response };
+        },
+        (error: unknown) => {
+          done("no answer");
+          return { error };
+        },
+      );
+      launched.set(via, p);
+    }
+    return p;
+  };
+  /** The calls still running for the routes that lost: their answers are not wanted. */
+  const dropAllBut = (winner: Route) => {
+    if (winner !== "plain") stopPlain.abort(new Error("another route answered first"));
+    for (const [via, p] of launched)
+      if (via !== winner)
+        void p.then(async (o) => {
+          if ("response" in o) await o.response.body?.cancel();
+        });
+  };
+  for (const [i, via] of order.entries()) {
     const route = routes[via];
     if (typeof route === "string") {
       skipped.push(route);
       continue;
     }
-    let response: Response;
-    const done = timed(env, via, host, Date.now());
-    try {
-      response = await route();
-    } catch (e) {
-      done("no answer");
+    const pending = launch(via, route);
+    // A site slow to answer plain may be stalling it: after a moment, the next route that is
+    // quick and cheap is asked alongside, and whichever lets the page through first is used.
+    const next = via === "plain" && !pageOnly ? order[i + 1] : undefined;
+    const rival = next && RACED.has(next) ? routes[next] : undefined;
+    if (next && typeof rival === "function") {
+      const hedgeMs = opts.hedgeMs ?? HEDGE_MS;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const slow = await Promise.race([
+        pending.then(() => false),
+        new Promise<boolean>((done) => (timer = setTimeout(() => done(true), hedgeMs))),
+      ]);
+      if (timer !== null) clearTimeout(timer);
+      if (slow) {
+        const other = launch(next, rival);
+        const first = await Promise.race([pending.then(() => via), other.then(() => next)]);
+        const got = first === next ? await other : undefined;
+        if (got && "response" in got && !blockedBy(got.response)) {
+          skipped.push(
+            `plain: no answer within ${secs(hedgeMs)}, so ${next} was asked alongside and answered first`,
+          );
+          dropAllBut(next);
+          return { response: got.response, via: next, skipped };
+        }
+      }
+    }
+    const outcome = await pending;
+    if ("error" in outcome) {
+      const e = outcome.error;
       if (!(e instanceof Pass)) throw e;
       skipped.push(e.message);
       if (via !== "tunnel" && via !== "browser") unanswered++;
       continue;
     }
+    const { response } = outcome;
     const why = blockedBy(response);
-    done(why ? "blocked" : "answered", response.status);
-    if (!why) return { response, via, skipped };
+    if (!why) {
+      dropAllBut(via);
+      return { response, via, skipped };
+    }
     // Kept, not read: the fallback is next, and if it cannot connect this is the answer.
     await blocked?.response.body?.cancel();
     blocked = { response, via, at: skipped.length };
