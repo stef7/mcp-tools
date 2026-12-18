@@ -10,6 +10,8 @@ import WpWorker from "../workers/mcp-wp/src/index";
 import DrupalWorker from "../workers/mcp-drupal/src/index";
 import OpenApiWorker from "../workers/mcp-openapi/src/index";
 import FetchWorker from "../workers/mcp-fetch/src/index";
+import DataGovAuWorker from "../workers/mcp-data-gov-au/src/index";
+import { actionUrl, ckanCandidates, ckanSignals } from "../core/ckan";
 import { cmsOf, detectSite, isSpec, knownHost, serviceDesc, switchedSearch } from "../core/cms";
 import { plainFetch } from "../core/net";
 import { siteFromPath } from "../core/mcp";
@@ -17,6 +19,7 @@ import { siteFromPath } from "../core/mcp";
 const wpBase = inject("mockBase");
 const drupalBase = inject("drupalBase");
 const openapiBase = inject("openapiBase");
+const ckanBase = inject("ckanBase");
 
 const mcpify = () => {
   const ctx = createExecutionContext();
@@ -26,6 +29,7 @@ const mcpify = () => {
     DRUPAL: new DrupalWorker(ctx, env),
     OPENAPI: new OpenApiWorker(ctx, env),
     FETCH: new FetchWorker(ctx, env),
+    DATA_GOV_AU: new DataGovAuWorker(ctx, { ...env, FETCH: undefined } as unknown as Env),
   } as unknown as Env);
 };
 const names = async (search: string) =>
@@ -73,7 +77,41 @@ describe("isSpec and serviceDesc", () => {
   });
 });
 
+describe("core/ckan.ts", () => {
+  const front =
+    '<form class="ckan-search-form"></form><a href="/data/dataset/acnc-register">ACNC</a>' +
+    '<a href="https://elsewhere.example/dataset/x">x</a>';
+
+  it("sees a portal in its markup and its links into the catalogue", () => {
+    expect(ckanSignals(front)).toEqual(["CKAN markup", "Dataset links"]);
+    expect(ckanSignals("<p>Hello</p>")).toEqual([]);
+  });
+
+  it("roots the catalogue where the links say, on this site only", () => {
+    expect(ckanCandidates("https://example.org", front)).toEqual([
+      "https://example.org",
+      "https://example.org/data",
+    ]);
+  });
+
+  it("puts parameters in the query string, objects as JSON", () => {
+    expect(actionUrl("https://example.org/data/", "datastore_search", { filters: { a: 1 } })).toBe(
+      "https://example.org/data/api/3/action/datastore_search?filters=%7B%22a%22%3A1%7D",
+    );
+  });
+});
+
 describe("detectSite, against a site", () => {
+  it("finds a CKAN portal behind a front page that links into it", async () => {
+    const d = await detectSite(ckanBase, plainFetch);
+    expect(d).toMatchObject({ kind: "ckan", api: `${ckanBase}/data` });
+  });
+
+  it("takes a catalogue root given directly", async () => {
+    const d = await detectSite(`${ckanBase}/data`, plainFetch);
+    expect(d).toMatchObject({ kind: "ckan", api: `${ckanBase}/data` });
+  });
+
   it("takes an address that is itself an OpenAPI document", async () => {
     const d = await detectSite(`${openapiBase}/specs/petstore.yaml`, plainFetch);
     expect(d).toMatchObject({ kind: "openapi", spec: `${openapiBase}/specs/petstore.yaml` });
@@ -116,6 +154,12 @@ describe("switchedSearch", () => {
     ).toBe("?site=example.org&spec=https%3A%2F%2Fexample.org%2Fo.json&tools=mcpify%2Copenapi");
   });
 
+  it("hands a CKAN portal to mcp-data-gov-au as ?ckan=", () => {
+    expect(
+      switchedSearch("?site=example.org", { kind: "ckan", api: "https://example.org/data" }),
+    ).toBe("?ckan=https%3A%2F%2Fexample.org%2Fdata&tools=mcpify%2Cdata_gov_au");
+  });
+
   it("falls back to fetch and archives, and keeps a connector's own narrowing", () => {
     expect(switchedSearch("?site=example.org", { kind: "ghost" })).toBe(
       "?site=example.org&tools=mcpify%2Cfetch%2Carchives",
@@ -155,6 +199,18 @@ describe("the worker", () => {
     expect(got).toContain("mcpify_detect_site");
     expect(got.some((n) => n.startsWith("openapi_"))).toBe(true);
     expect(got.some((n) => n.startsWith("wp_") || n.startsWith("fetch_"))).toBe(false);
+  });
+
+  it("hands a CKAN portal to mcp-data-gov-au, whose tools then read it", async () => {
+    const got = await names(`?site=${ckanBase}`);
+    expect(got).toContain("data_gov_au_package_search");
+    expect(got.some((n) => n.startsWith("fetch_") || n.startsWith("wp_"))).toBe(false);
+    const r = (await mcpify().call(
+      "data_gov_au_package_search",
+      { q: "trusts" },
+      { search: `?site=${ckanBase}` },
+    )) as { content: { text: string }[] };
+    expect(r.content[0]!.text).toContain("Register of trusts");
   });
 
   it("offers the fetch tools for a site nothing here reads", async () => {

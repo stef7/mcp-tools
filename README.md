@@ -24,7 +24,7 @@ workers/mcp-archives/        the Wayback Machine: TimeMap, CDX, Save Page Now
 workers/mcp-un-docs/         UNISPAL, the UN Digital Library, ODS symbols, RightDocs
 workers/mcp-abc-search/      ABC's Algolia index, transcripts included
 workers/mcp-abc-ombudsman/   ABC Ombudsman complaint findings
-workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL
+workers/mcp-data-gov-au/     data.gov.au over CKAN, including raw SQL; any CKAN portal with ?ckan=
 workers/mcp-ghost/           Ghost publications
 workers/mcp-drupal/          any Drupal site, by whichever route it leaves open
 workers/mcp-mcpify/          any site of a known kind: detects it and serves the tools of the worker that reads it. Own door
@@ -517,11 +517,14 @@ that reads any site of that kind, given its address. Sites a worker is built for
 aph.gov.au, …) are not kinds; the toolkit serves those. `core/cms.ts` tries, cheapest first:
 
 1. the address as an OpenAPI or Swagger document;
-2. the homepage: core/drupal.ts's fingerprint for Drupal; the REST API link, asset paths and
+2. a CKAN data portal, when the homepage hints at one (CKAN markup, or links into a catalogue at
+   `…/dataset/…`) and the Action API answers there: the catalogue can sit under a path, as
+   data.gov.au's does under `/data` (`core/ckan.ts`);
+3. the homepage: core/drupal.ts's fingerprint for Drupal; the REST API link, asset paths and
    generator tag for WordPress; the generator tag and Portal for Ghost; an RFC 8631
    `rel="service-desc"` link to an OpenAPI document;
-3. `/wp-json/`, then the paths frameworks publish OpenAPI at (`/openapi.json`, `/swagger.json`,
-   `/openapi.yaml`, `/v3/api-docs`, `/api-docs`).
+4. `/wp-json/`, then the paths frameworks publish OpenAPI at (`/openapi.json`, `/swagger.json`,
+   `/openapi.yaml`, `/v3/api-docs`, `/api-docs`), then a CKAN Action API at the address itself.
 
 The answer is cached six hours per site.
 
@@ -532,8 +535,8 @@ The answer is cached six hours per site.
 | `mcp-mcpify…/https://example.org` | the same, with the site in the path                                           |
 
 The adapters are bound as services, so their tools, logins and confirmations work as they do on
-their own doors: mcpify only rewrites the query string (`?site=` becomes `?wp=` for WordPress,
-and gains `?spec=` for an API) and narrows `tools` to that worker. Ghost is detected but has no
+their own doors: mcpify only rewrites the query string (`?site=` becomes `?wp=` for WordPress
+and `?ckan=` for a CKAN portal, and gains `?spec=` for an API) and narrows `tools` to that worker. Ghost is detected but has no
 adapter here yet, since mcp-ghost needs a Content API key per site; such a site, or one where
 nothing was found, gets the fetch and archive tools, which read any page. mcp-wp and
 mcp-drupal also accept the site in the path.

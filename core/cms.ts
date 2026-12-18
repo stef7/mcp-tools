@@ -3,9 +3,11 @@
  * reads it. In order, cheapest first:
  *
  *  1. an OpenAPI or Swagger document, when the address is one;
- *  2. its CMS, from the homepage, then /wp-json/ (WordPress, Drupal, Ghost), or an OpenAPI
+ *  2. a CKAN data portal, when the homepage hints at one and its Action API answers (the
+ *     catalogue may sit under a path, as data.gov.au's does under /data: core/ckan.ts);
+ *  3. its CMS, from the homepage, then /wp-json/ (WordPress, Drupal, Ghost), or an OpenAPI
  *     document the homepage links (`Link: <…>; rel="service-desc"`, RFC 8631);
- *  3. an OpenAPI document at one of the paths frameworks publish it at.
+ *  4. an OpenAPI document at one of the paths, then a CKAN Action API at the address itself frameworks publish it at.
  *
  * Each kind is one a worker here reads for any site of that kind, given its address. Sites a
  * worker is built for alone (abc.net.au, aph.gov.au, …) are not kinds: the toolkit has those.
@@ -13,11 +15,12 @@
  * Detection only names the kind and says why. Reading the site is each adapter's job.
  */
 import { fingerprint, siteBase, type Fetcher } from "./drupal";
+import { ckanCandidates, ckanSignals, findCkan } from "./ckan";
 
 export const CMSES = ["wordpress", "drupal", "ghost"] as const;
 export type Cms = (typeof CMSES)[number];
-/** A CMS, or an API described by OpenAPI. */
-export type Kind = Cms | "openapi";
+/** A CMS, an API described by OpenAPI, or a CKAN data portal. */
+export type Kind = Cms | "openapi" | "ckan";
 
 export type Detected = {
   /** The site's root URL, as the adapters take it. */
@@ -26,6 +29,8 @@ export type Detected = {
   kind: Kind | null;
   /** For "openapi": the document's URL. */
   spec?: string;
+  /** For "ckan": the catalogue's root, under which /api/3/action/… answers. */
+  api?: string;
   /** What gave it away, for the caller to weigh. */
   signals: string[];
   /** The homepage's HTTP status, or null when it could not be fetched at all. */
@@ -132,6 +137,18 @@ export const detectSite = async (raw: string, get: Fetcher): Promise<Detected> =
         : `Homepage answered ${home.status}.`,
     );
   const html = home?.ok ? await home.text() : (await home?.body?.cancel(), "");
+
+  // A portal's front page is often another CMS (data.gov.au's is Drupal), so the catalogue,
+  // which is what there is to read, is looked for first, wherever the page hints at one.
+  const hints = ckanSignals(html);
+  const tried = new Set<string>();
+  if (hints.length) {
+    const candidates = ckanCandidates(base, html);
+    candidates.forEach((c) => tried.add(c));
+    const api = await findCkan(candidates, get);
+    if (api) return { base, kind: "ckan", api, signals: [...hints, "Action API"], status, notes };
+  }
+
   const seen = cmsOf(html, home?.headers);
   if (seen.kind) return { base, ...seen, status, notes };
 
@@ -167,6 +184,11 @@ export const detectSite = async (raw: string, get: Fetcher): Promise<Detected> =
         notes,
       };
 
+  if (!tried.has(base)) {
+    const api = await findCkan([base], get);
+    if (api) return { base, kind: "ckan", api, signals: ["Action API"], status, notes };
+  }
+
   return { base, kind: null, signals: [], status, notes };
 };
 
@@ -182,10 +204,14 @@ export const GENERIC_TOOLS = ["mcpify", "wp", "drupal", "openapi", "fetch", "arc
  *   wordpress   ?site=x  ->  ?wp=x&tools=mcpify,wp
  *   drupal      ?site=x  ->  ?site=x&tools=mcpify,drupal
  *   openapi     ?site=x  ->  ?site=x&spec=<document>&tools=mcpify,openapi
+ *   ckan        ?site=x  ->  ?ckan=<catalogue root>&tools=mcpify,data_gov_au
  *   otherwise   ?site=x  ->  ?site=x&tools=mcpify,fetch,archives
  *   no site              ->  ?tools=mcpify,wp,drupal,openapi,fetch,archives
  */
-export const switchedSearch = (search: string, d: Pick<Detected, "kind" | "spec"> | null) => {
+export const switchedSearch = (
+  search: string,
+  d: Pick<Detected, "kind" | "spec" | "api"> | null,
+) => {
   const p = new URLSearchParams(search);
   const site = p.get("site");
   const narrow = (tools: readonly string[]) => {
@@ -200,6 +226,10 @@ export const switchedSearch = (search: string, d: Pick<Detected, "kind" | "spec"
   else if (d?.kind === "openapi" && d.spec) {
     p.set("spec", d.spec);
     narrow(["openapi"]);
+  } else if (d?.kind === "ckan" && d.api) {
+    p.delete("site");
+    p.set("ckan", d.api);
+    narrow(["data_gov_au"]);
   } else narrow(["fetch", "archives"]);
   return `?${p}`;
 };
