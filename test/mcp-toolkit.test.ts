@@ -34,6 +34,58 @@ describe("its own tools", () => {
   });
 });
 
+describe("the Substack tools", () => {
+  /** A toolkit whose FETCH binding answers every egress call with `answer` and records it. */
+  const through = (answer: () => Response) => {
+    const calls: { url: string; opts: { via?: string[]; headers?: Record<string, string> } }[] = [];
+    const FETCH = {
+      egress: async (url: string, opts: (typeof calls)[number]["opts"]) => {
+        calls.push({ url, opts });
+        return answer();
+      },
+    };
+    const worker = new Worker(createExecutionContext(), { ...env, FETCH } as unknown as Env);
+    const call = async (name: string, args: object) =>
+      (await worker.call(name, args as never, {})) as { content: { text: string }[] };
+    return { calls, call };
+  };
+
+  it("search through egress, so a rate limit falls back to the Unblocker", async () => {
+    const { calls, call } = through(() => Response.json({ results: ["found"] }));
+    const r = await call("substack_search", { query: "press club", mode: "post", page: 2 });
+    expect(r.content[0]!.text).toContain("found");
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!.url);
+    expect(url.origin + url.pathname).toBe("https://substack.com/api/v1/post/search");
+    expect(url.searchParams.get("query")).toBe("press club");
+    expect(url.searchParams.get("page")).toBe("2");
+    expect(calls[0]!.opts.via).toEqual(["plain", "unblocker-proxy"]);
+    expect(calls[0]!.opts.headers).toMatchObject({ accept: "application/json" });
+  });
+
+  it("search from the first page when none is given", async () => {
+    const { calls, call } = through(() => Response.json({}));
+    await call("substack_search", { query: "x", mode: "post" });
+    expect(new URL(calls[0]!.url).searchParams.get("page")).toBe("0");
+  });
+
+  it("read a feed through egress", async () => {
+    const { calls, call } = through(() => new Response("<rss/>"));
+    const r = await call("substack_latest", { base_url: "https://news.example.org" });
+    expect(r.content[0]!.text).toBe("<rss/>");
+    expect(calls.map((c) => c.url)).toEqual(["https://news.example.org/feed"]);
+    expect(calls[0]!.opts.via).toEqual(["plain", "unblocker-proxy"]);
+  });
+
+  it("say which status came back when every route is refused", async () => {
+    const { call } = through(() => new Response("slow down", { status: 429 }));
+    const search = await call("substack_search", { query: "x", mode: "top" });
+    expect(search.content[0]!.text).toContain("Substack returned 429");
+    const feed = await call("substack_latest", { base_url: "https://news.example.org" });
+    expect(feed.content[0]!.text).toContain("Feed returned 429");
+  });
+});
+
 describe("a bound worker it cannot reach", () => {
   it("costs that worker's tools and nothing else", async () => {
     expect((await tools()).length).toBe(3); // twelve services are bound, none of them resolvable

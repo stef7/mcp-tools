@@ -13,7 +13,8 @@
 import cfg from "../wrangler.json";
 import { version } from "../package.json";
 import { mcpWorker, tool } from "../../../core/mcp";
-import { BROWSER_UA as UA } from "../../../core/web";
+import { egressFetcher } from "../../../core/net";
+
 const SUBSTACK = {
   top: "https://substack.com/api/v1/top/search",
   recent: "https://substack.com/api/v1/recent/search",
@@ -78,13 +79,16 @@ export default mcpWorker({
           },
         },
       },
-      async run({ query, mode, page }) {
+      async run({ query, mode, page = 0 }, { env }) {
         const url = new URL(SUBSTACK[mode]);
         url.searchParams.set("query", query);
         if (mode === "post" || mode === "publication" || mode === "people")
           url.searchParams.set("page", String(page));
         if (mode === "post") url.search += "&includePlatformResults=true&filter=all";
-        const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" } });
+        // Substack rate-limits Cloudflare's IPs, so a refusal is retried through mcp-fetch's egress.
+        const res = await egressFetcher(env.FETCH)(url.href, {
+          headers: { Accept: "application/json" },
+        });
         return res.ok ? res.json() : { error: `Substack returned ${res.status}`, url: url.href };
       },
     }),
@@ -103,10 +107,10 @@ export default mcpWorker({
           },
         },
       },
-      async run({ base_url }) {
+      async run({ base_url }, { env }) {
         const url = new URL("/feed", base_url);
-        const res = await fetch(url, {
-          headers: { "User-Agent": UA, Accept: "application/rss+xml, application/xml" },
+        const res = await egressFetcher(env.FETCH)(url.href, {
+          headers: { Accept: "application/rss+xml, application/xml" },
         });
         return res.ok ? res.text() : { error: `Feed returned ${res.status}`, url: url.href };
       },
